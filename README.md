@@ -57,7 +57,7 @@ npm test            # règles, salon, synchronisation, raccourcis
 npm run dev:multi   # jeu à deux en local, sans Cloudflare : http://localhost:8787
 ```
 
-Chaque push sur `main` redéploie le Worker (Workers Builds). Seuls `index.html` et `_headers` sont publiés. `?fps` affiche le compteur d'images, `?debug` expose `window.__tdb`.
+Chaque push sur `main` redéploie le Worker (Workers Builds). Il faut pour cela que l'application GitHub « Cloudflare Workers and Pages » ait accès au dépôt `minirts`. Seuls `index.html` et `_headers` sont publiés. `?fps` affiche le compteur d'images, `?debug` expose `window.__tdb`.
 
 | Dossier | Contenu |
 |---|---|
