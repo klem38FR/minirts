@@ -295,7 +295,9 @@ precision highp float;precision highp int;
 in vec3 vW,vN,vR,vRN;in vec4 vC;flat in ivec2 vM;flat in vec4 vI;flat in vec3 vX;out vec4 o;
 ${is}
 void main(){vec3 N=normalize(vN),V=normalize(uEye-vW);float r=pow(1.-abs(dot(N,V)),1.6);
- vec3 c=vI.x>.5&&vI.x<1.5?vec3(1.,.34,.24):vec3(.45,.80,1.);o=vec4(mix(c,vec3(1.),r*.6),.62+.36*r);}`,tu=o=>`#version 300 es
+ vec3 c=vI.x>.5&&vI.x<1.5?vec3(1.,.34,.24):vec3(.45,.80,1.);float k=smoothstep(.25,.75,abs(fract((gl_FragCoord.x+gl_FragCoord.y)/7.)*2.-1.));
+ // Hachures claires : lisibles m\xEAme sur un toit de la m\xEAme couleur.
+ o=vec4(mix(c,vec3(1.),max(r*.8,k*.72)),.72+.26*r);}`,tu=o=>`#version 300 es
 precision highp float;layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aS;
 ${is}out vec3 vW,vN;out vec4 vS;void main(){vW=aP;vN=aN.xyz;vS=aS;gl_Position=${o?"uLVP":"uVP"}*vec4(aP,1.);}`,gu=`#version 300 es
 precision highp float;in vec3 vW,vN;in vec4 vS;out vec4 o;
