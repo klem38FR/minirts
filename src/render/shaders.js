@@ -43,7 +43,7 @@ layout(location=5)in vec4 i0;layout(location=6)in vec4 i1;layout(location=7)in v
 ${COMMON}
 uniform vec4 uMesh;
 ${skin ? 'uniform sampler2D uAnim;uniform float uBlend;' : ''}
-${depth ? 'out float vY;flat out vec2 vCl;' : 'out vec3 vW,vN,vR,vRN;out vec4 vC;flat out ivec2 vM;flat out vec4 vI;flat out vec3 vX;'}
+${depth ? 'out float vY;flat out vec2 vCl;' : 'out vec3 vW,vN,vR,vRN;out vec4 vC;flat out ivec2 vM;flat out vec4 vI;flat out vec3 vX;flat out vec2 vT;'}
 ${
   skin
     ? `mat4x3 bone(int r,uint b){int x=int(b)*3;vec4 a=texelFetch(uAnim,ivec2(x,r),0),c=texelFetch(uAnim,ivec2(x+1,r),0),d=texelFetch(uAnim,ivec2(x+2,r),0);return transpose(mat3x4(a,c,d));}
@@ -53,7 +53,7 @@ mat4x3 pose(int r){vec3 w=vec3(aWgt.xyz)/255.;mat4x3 m=bone(r,aBone.x)*w.x;if(aW
 void main(){
  int part=int(aBone.w),mat=int(aWgt.w),mask=int(i1.z);
  vec3 p=aPos.xyz*uMesh.w+uMesh.xyz,n=aNrm.xyz;vec3 rp=p;
- if(part>0&&((mask>>part)&1)==0){gl_Position=vec4(2.,2.,2.,1.);${depth ? 'vY=0.;vCl=vec2(1e3,1.);' : 'vW=vN=vR=vRN=vec3(0);vC=vec4(0);vM=ivec2(0);vI=vec4(0);vX=vec3(1e3,1,0);'}return;}
+ if(part>0&&((mask>>part)&1)==0){gl_Position=vec4(2.,2.,2.,1.);${depth ? 'vY=0.;vCl=vec2(1e3,1.);' : 'vW=vN=vR=vRN=vec3(0);vC=vec4(0);vM=ivec2(0);vI=vec4(0);vX=vec3(1e3,1,0);vT=vec2(0);'}return;}
 ${
   skin
     ? ` mat4x3 m=pose(int(i2.x));if(i2.z>.01){mat4x3 k=pose(int(i2.y));m=m*(1.-i2.z)+k*i2.z;}
@@ -72,7 +72,7 @@ ${
   else p.xz+=sw*vec2(sin(t*1.15+ph)+.35*sin(t*3.1+ph*4.+rp.y*2.),cos(t*.95+ph*1.3)+.3*sin(t*2.7+ph*5.))*.13*i1.x;}`
 }
  gl_Position=${depth ? 'uLVP' : 'uVP'}*vec4(p,1.);
- ${depth ? 'vY=rp.y;vCl=i3.zw;' : 'vW=p;vN=n;vR=rp;vRN=aNrm.xyz;vC=aCol;vM=ivec2(mat,part);vI=vec4(i1.y,i1.w,i2.w,i1.x);vX=vec3(i3.z,i3.w,0.);'}
+ ${depth ? 'vY=rp.y;vCl=i3.zw;' : 'vW=p;vN=n;vR=rp;vRN=aNrm.xyz;vC=aCol;vM=ivec2(mat,part);float g=floor(i2.w/10.+.001);vT=vec2(mod(g,8.),floor(g/8.));vI=vec4(i1.y,i1.w,i2.w-g*10.,i1.x);vX=vec3(i3.z,i3.w,0.);'}
 }`;
 
 export const depthFS = `#version 300 es
@@ -80,7 +80,7 @@ precision highp float;in float vY;flat in vec2 vCl;void main(){if(vY>vCl.x||vCl.
 
 export const objFS = `#version 300 es
 precision highp float;precision highp int;
-in vec3 vW,vN,vR,vRN;in vec4 vC;flat in ivec2 vM;flat in vec4 vI;flat in vec3 vX;out vec4 o;
+in vec3 vW,vN,vR,vRN;in vec4 vC;flat in ivec2 vM;flat in vec4 vI;flat in vec3 vX;flat in vec2 vT;out vec4 o;
 ${COMMON}${NOISE}${LIGHT}
 uniform float uRound,uAlpha;uniform vec4 uTint;
 const vec3 AZ=vec3(.024,.066,.285),GU=vec3(.40,.020,.018),OR=vec3(.72,.44,.075);
@@ -94,13 +94,24 @@ void main(){
  float fade=vX.y;if(uGround>.2&&vI.x<2.5)fade=min(fade,smoothstep(.35,1.5,dc));
  if(fade<.999){vec2 q=mod(floor(gl_FragCoord.xy),4.);float b=mod(q.x*2.+q.y*3.+floor(q.y*.5)*5.+floor(q.x*.5)*7.,16.)/16.+.03;if(b>fade)discard;}
  int m=vM.x;float team=vI.x,seed=vI.y;
- vec3 N=normalize(gl_FrontFacing||m==16?vN:-vN),V=normalize(uEye-vW),p=vR,rn=normalize(vRN);
+ // Une normale nulle donnerait un pixel noir : on retombe sur celle de la facette.
+ vec3 fn=cross(dFdx(vW),dFdy(vW)),gn=dot(vN,vN)>1e-6?vN:fn;if(!(dot(gn,gn)>1e-12))gn=vec3(0,1,0);
+ vec3 N=normalize(gl_FrontFacing||m==16?gn:-gn),V=normalize(uEye-vW),p=vR,rn=dot(vRN,vRN)>1e-6?normalize(vRN):N;
  vec3 c=lin(vC.rgb);float ao=vC.a;float px=length(fwidth(vR));float det=1.-smoothstep(.01,.10,px),fin=1.-smoothstep(.0012,.007,px);
- float rough=.85,metal=0.,emis=0.,spec=.04,trans=0.;vec3 bump=vec3(0);
+ float rough=.85,metal=0.,emis=0.,spec=.04,trans=0.;vec3 bump=vec3(0),rim=vec3(0);
  bool tm=m==3||m==4||m==13||m==23||m==25;
  if(tm){float l=dot(c,vec3(.3,.55,.15))/.0846;vec3 k=team>.5&&team<1.5?GU:AZ;if(m==13){k=team>.5&&team<1.5?vec3(.27,.034,.017):vec3(.034,.064,.165);}c=k*l;}
  else if((m==2||m==21||m==20)&&seed>0.){float v=fract(seed*7.31);c*=.82+.36*v;if(m==21)c=mix(c,c.ggg*mix(.35,1.9,step(.5,fract(seed*3.7))),step(.45,v)*.9);}
- if(m==11){ // appareil de pierre
+ bool mail=m==6;
+ if(m==26||m==27||m==6){ // équipement : toile, cuir, fer, or, obsidienne
+  float t=m==27?vT.y:vT.x,l=.62+.62*dot(vC.rgb,vec3(.33)),a=n3(p*9.),b=n3(p*70.);
+  if(t<.5&&m!=27){c=vec3(.40,.325,.205)*l*(.82+.3*a);rough=.95;float q=abs(sin((p.x+p.y)*62.))*abs(sin((p.x-p.y)*62.));c*=mix(1.,.72+.45*smoothstep(.0,.35,q),fin);}
+  else if(t<1.5){if(m==27){c=(t<.5?vec3(.16,.155,.15):vec3(.27,.135,.065))*l;metal=.65;rough=.5;}else{c=vec3(.215,.092,.036)*l*(.72+.42*a+.2*b*det);rough=.46;spec=.06;bump+=(vec3(n3(p*120.),n3(p*120.+3.),n3(p*120.+7.))-.5)*.25*fin;}}
+  else if(t<2.5){c=vec3(.60,.64,.69)*l*(.80+.24*a);metal=.9;rough=.28+.14*b*det;}
+  else if(t<3.5){c=vec3(.95,.62,.17)*l*(.84+.2*a);metal=.92;rough=.25+.1*b*det;rim=vec3(.20,.11,.02);}
+  else{c=vec3(.020,.016,.032)*l*(.7+.7*a);metal=.0;spec=.16;rough=.14;rim=vec3(.20,.10,.40);vec3 k=floor(p*26.);bump+=(vec3(h31(k),h31(k+5.),h31(k+9.))-.5)*.34*det;}
+  if(mail&&t>1.5){rough=max(rough,.42);vec2 q=(abs(rn.x)>.7?p.zy:p.xy)*vec2(95.,82.);float r=floor(q.y);q.x+=mod(r,2.)*.5;vec2 f=fract(q)-.5;float g=smoothstep(.20,.02,abs(length(f)-.36));c*=mix(.80,.30+1.25*g,fin);bump+=vec3(f.x,f.y,0)*g*1.1*fin;}
+ }else if(m==11){ // appareil de pierre
   float nr=n3(p*2.2);
   if(det>0.){float u=uRound>.5?atan(p.z,p.x)*1.5:(abs(rn.x)>abs(rn.z)?p.z:p.x);float v=abs(rn.y)>.6?p.z:p.y;if(abs(rn.y)>.6)u=p.x;
    float row=floor(v/.29);u+=h21(vec2(row,3.))*.6+mod(row,2.)*.31;float bl=.52+.14*h21(vec2(row,9.));vec2 id=vec2(floor(u/bl),row);vec2 f=vec2(fract(u/bl)*bl,fract(v/.29)*.29);
@@ -115,7 +126,6 @@ void main(){
  }else if(m==2||m==3||m==4||m==23){float w=n3(p*7.);c*=.84+.28*w;if(fin>0.){vec2 q=abs(rn.x)>.7?p.zy:p.xy;float th=sin(q.x*1500.)*sin(q.y*1500.);c*=1.+.20*th*fin;c*=mix(1.,.86+.28*n3(p*vec3(260,40,260)),fin);}rough=.95;
   if(m==4){vec2 q=abs(rn.z)>.72?p.xy:p.zy;q/=.215;float r=floor(q.y);q.x+=mod(r,2.)*.5;vec2 f=(fract(q)-.5)*2.15;float d=motif(f,team),aa=min(fwidth(d)+.02,.25);float g=1.-smoothstep(-aa,aa,d);c=mix(c,OR*(.75+.3*w),g*.95);rough=mix(rough,.5,g);}
  }else if(m==25){c*=.82+.3*n3(p*9.)*(.7+.5*n3(p*vec3(90,6,90)));float sc=smoothstep(.80,.86,n3(p*vec3(38,24,38)+3.));c=mix(c,vec3(.20,.13,.07),sc*det*.7);rough=.5;spec=.05;
- }else if(m==6){metal=.8;rough=.48;c*=.62;if(fin>0.||det>0.){vec2 q=(abs(rn.x)>.7?p.zy:p.xy)*vec2(95.,82.);float r=floor(q.y);q.x+=mod(r,2.)*.5;vec2 f=fract(q)-.5;float d=abs(length(f)-.36);float g=smoothstep(.20,.02,d);c*=mix(1.,.30+1.25*g,fin);bump+=vec3(f.x,f.y,0)*g*1.1*fin;c*=.9+.25*n3(p*60.);}
  }else if(m==5||m==24){metal=m==5?.92:.72;rough=m==5?.30:.55;float s=n3(p*vec3(9)),k=n3(p*55.);c*=.78+.26*s;rough+=.18*k*det;bump+=(vec3(n3(p*21.),n3(p*21.+4.),n3(p*21.+8.))-.5)*.10*det;c=mix(c,vec3(.16,.075,.03),smoothstep(.72,.95,n3(p*13.+2.))*(m==24?.6:.16));
  }else if(m==18){metal=.95;rough=.32;c=lin(vec3(.95,.72,.30))*(.6+.6*dot(vC.rgb,vec3(.5)))*(.86+.2*n3(p*30.));
  }else if(m==7){c*=.70+.36*n3(p*11.)+.22*n3(p*95.)*max(fin,.3);rough=.58;spec=.045;bump+=(vec3(n3(p*140.),n3(p*140.+3.),n3(p*140.+7.))-.5)*.28*fin;
@@ -130,6 +140,7 @@ void main(){
  float dif=trans>0.?max((nl+trans)/(1.+trans),0.):max(nl,0.);
  vec3 sunC=vec3(2.02,1.74,1.34);
  vec3 col=c*(1.-metal)*(sunC*dif*sh*mix(ao,1.,.55)+amb(N)*ao*1.12);
+ col+=rim*pow(1.-max(dot(N,V),0.),3.2)*(.35+.65*sh)*ao;
  if(m==16)col+=c*vec3(1.1,1.25,.35)*pow(max(dot(-V,L),0.),3.)*sh*.9;
  vec3 F0=mix(vec3(spec),c,metal);float nh=max(dot(N,H),0.),a=rough*rough,a2=a*a,dn=nh*nh*(a2-1.)+1.;float D=a2/(3.14159*dn*dn);float fr=pow(1.-max(dot(N,V),0.),5.);
  col+=min(D*.25/max(.15,mix(max(nl,0.)*max(dot(N,V),0.),1.,.35)),18.)*F0*max(nl,0.)*sunC*sh;

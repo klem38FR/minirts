@@ -76,7 +76,9 @@
           <li><b>Clic molette + glisser</b> : pivoter et incliner la vue, à toute hauteur. Avec <b>Maj</b> : la déplacer</li>
           <li><b>Maj + clic</b> : enchaîner des ordres (déplacements, constructions, attaques…)</li>
           <li><b>Ctrl+1…9</b> : créer un groupe, <b>1…9</b> : le rappeler</li>
-                    <li>Bâtiments : touches à droite de ZQSD (<b>E R T</b>, <b>F G H</b>, <b>C V</b>)</li>
+          <li>Bâtiments : touches à droite de ZQSD (<b>E R T</b>, <b>F G H</b>, <b>C V B</b>)</li>
+          <li><b>Maj + clic</b> avec plusieurs paysans : chacun part sur un bâtiment différent</li>
+          <li>Un plan posé attend n’importe quel paysan : <b>clic droit</b> dessus pour l’y envoyer</li>
           <li>Les lettres sur les boutons sont des raccourcis. Tous se modifient dans <b>Raccourcis clavier</b></li></ul></div>
         <div><h3>Téléphone</h3><ul>
           <li><b>Toucher</b> une unité pour la sélectionner</li>
@@ -92,6 +94,9 @@
         <li>Formez d’autres paysans à l’Hôtel de ville.</li>
         <li>Construisez des fermes avant d’être bloqué par le ravitaillement.</li>
         <li>Caserne, puis Forge pour les cavaliers, puis Atelier pour les catapultes.</li>
+        <li>Forge : armes et boucliers en 5 niveaux (cuir, fer, or, obsidienne, obsidienne à cimier).</li>
+        <li>Église : les moines soignent tout seuls. Avec la conversion, <b>clic droit</b> sur un ennemi et gardez-le à moins de 6 m pendant 4 s.</li>
+        <li>Académie : Vigueur, Traits enflammés, Architecture.</li>
         <li>Triangle des contres : lancier &gt; cavalier &gt; archer &gt; lancier (+1 d’attaque).</li>
         <li>Armure : dégâts reçus × 100 ÷ (100 + armure).</li></ul></div></div>
     </details>
@@ -110,8 +115,8 @@
       <div class="seg" id="speedSeg"><button data-s="0.75">Lente</button><button data-s="1" class="on">Normale</button><button data-s="1.5">Rapide</button></div></div>
     <div class="field"><span class="lbl">Son</span>
       <div class="seg" id="soundSeg"><button data-o="1" class="on">Activé</button><button data-o="0">Coupé</button></div>
-      <label class="vol">Effets et voix <input type="range" id="volFx" min="0" max="100"></label>
-      <label class="vol">Ambiance <input type="range" id="volAmb" min="0" max="100"></label></div>
+      <label class="vol">Sélections, ordres, alerte <input type="range" id="volFx" min="0" max="100"></label>
+      <label class="vol">Musique <input type="range" id="volMus" min="0" max="100"></label></div>
     <div class="field"><span class="lbl">Qualité 3D</span>
       <div class="seg" id="qualSeg"><button data-q="auto" class="on">Auto</button><button data-q="haute">Haute</button><button data-q="basse">Basse</button></div></div>
     <div class="field"><span class="lbl">Compteur d’images par seconde</span>

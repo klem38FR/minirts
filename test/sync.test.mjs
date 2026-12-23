@@ -12,7 +12,7 @@ const wire = (o) => JSON.parse(JSON.stringify(o));
 function hostGame(seconds, script) {
   setMe(0); createGame('normal', 42, 'play', true);
   const h = new HostSync(), ev = hostEvents(h), keep = { ...bus };
-  Object.assign(bus, { msg: (t, c, team) => { if (team === 1) ev.msg(t, c); }, snd: ev.snd, fx: ev.fx, tree: ev.tree, decal: ev.decal, alert: (t, x, y, b) => { if (t === 1) ev.alert(x, y, b); } });
+  Object.assign(bus, { msg: (t, c, team) => { if (team === 1) ev.msg(t, c); }, fx: ev.fx, tree: ev.tree, decal: ev.decal, alert: (t, x, y, b) => { if (t === 1) ev.alert(x, y, b); } });
   const log = [wire(h.start(42))];
   for (let i = 1; i <= seconds * 30; i++) { script && script(i); step(); if (i % 3 === 0) log.push(wire(h.snapshot())); }
   const truth = { ents: G.ents.filter((e) => e.team === 1).map((e) => ({ id: e.id, x: e.x, y: e.y, hp: e.hp, kind: e.kind })), res: [...G.res[1]], terrain: terrain.slice(), hidden: G.ents.filter((e) => e.team === 0 && !core.seeEnt(e, 1)).map((e) => e.id), G };
@@ -75,4 +75,21 @@ test('fin de partie : le vainqueur est le camp qui a encore des bâtiments', () 
   setMe(0); createGame('normal', 42, 'play', true); let w = null; bus.end = (x) => { w = x; };
   core.kill(G.ents.find((e) => e.team === 0 && e.kind === 'hall')); for (let i = 0; i < 200; i++) if (G.state === 'play') step();
   assert.equal(w, 1); bus.end = () => {};
+});
+test('un plan de l’hôte reste secret, celui de l’invité lui parvient puis prend forme ; une conversion change le camp chez lui', () => {
+  let hidden, shown, w0;
+  const { log, truth } = hostGame(30, (i) => {
+    if (i === 3) {
+      G.upg[1].upConv = 1; const w = G.ents.find((e) => e.team === 1 && e.kind === 'worker'); w0 = w.id;
+      assert.ok(exec(1, { k: 'build', u: [w.id], kind: 'farm', tx: 50, ty: 12 })); shown = G.plans[0].id;
+      const s = core.mkUnit('worker', 0, 53 * TS, 13 * TS); core.updVis(); hidden = core.mkPlan('farm', 0, 51, 16).id; core.setOrder(s, { t: 'hold' });
+      const m = core.mkUnit('monk', 1, 54 * TS, 14 * TS); core.setOrder(m, { t: 'convert', tgt: s, p: 0 }); w0 = s.id;
+    }
+  });
+  const all = log.flatMap((m) => (m.s || m).e || []);
+  assert.ok(!all.some((a) => a[0] === hidden)); assert.ok(all.some((a) => a[0] === shown && a[6] === 2)); assert.ok(all.some((a) => a[0] === w0 && a[2] === 0) && all.some((a) => a[0] === w0 && a[2] === 1));
+  setMe(1); let now = 0, saw = 0; applyStart(log[0], now);
+  for (const s of log.slice(1)) { clientTick(0.1); applySnap(s, (now += 100)); if (G.plans.length) { saw++; assert.equal(bmap[12 * 64 + 50], 0); } }
+  assert.ok(saw > 0); const f = G.byId.get(shown); assert.equal(f.plan, false); assert.ok(f.done); assert.equal(bmap[12 * 64 + 50], shown); assert.equal(G.byId.get(w0).team, 1);
+  assert.equal(G.ents.filter((e) => e.team === 1).length, truth.ents.length); setMe(0);
 });

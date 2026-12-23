@@ -5,8 +5,8 @@ export function setG(g) {
   G = g;
 }
 // Le jeu branche ici l'interface, le son et les effets 3D.
-// msg(texte, style, camp) · sfx(nom) son d'interface · snd(nom, x, y, camp) son situé · alert(camp, x, y, premier)
-export const bus = { msg() {}, sfx() {}, snd() {}, ui() {}, fx() {}, tree() {}, built() {}, decal() {}, alert() {}, send() {}, act() {}, end() {} };
+// msg(texte, style, camp) · sfx(nom, type) son du joueur local · alert(camp, x, y, premier)
+export const bus = { msg() {}, sfx() {}, ui() {}, fx() {}, tree() {}, built() {}, decal() {}, alert() {}, send() {}, act() {}, end() {} };
 export const terrain = new Uint8Array(NT),
   wood = new Uint16Array(NT),
   bmap = new Int32Array(NT),

@@ -175,7 +175,11 @@ export function moveAlong(u, dt, spd) {
       dx = tx - u.x,
       dy = ty - u.y,
       d = Math.hypot(dx, dy);
-    if (d > 0.5) u.dir = Math.atan2(dy, dx);
+    if (d > 5) u.dir = Math.atan2(dy, dx); // trop près du but, le cap ne veut plus rien dire
+    if (u.pi < p.length - 1 && d < 9) {
+      u.pi++; // point de passage frôlé : inutile de revenir dessus après un écart
+      continue;
+    }
     if (d <= rem) {
       u.x = tx;
       u.y = ty;

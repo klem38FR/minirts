@@ -1,10 +1,10 @@
 // Interface : panneau, commandes, messages, menus et réglage des raccourcis.
-import { TEAM, DEF, UPG, BUILDABLE } from './config.js';
+import { TEAM, DEF, UPG, BUILDABLE, TIERS } from './config.js';
 import { G, bus, ME, own } from './sim/state.js';
-import { lvl, upCost, armOf, carryAmt, atkOf, supply, hasBuilt, reqMet, afford } from './sim/core.js';
+import { lvl, upCost, armOf, carryAmt, atkOf, supply, hasBuilt, reqMet, afford, maxHp, convRefusal } from './sim/core.js';
 import { ownUnits, ownBlds, startTarget, cancelMode, startPlace, confirmPlace, queueAt, unqueue, cancelBuilding, researching, simple } from './sim/commands.js';
 import { keys, keyOf, keyName, ACTIONS, PRESETS, applyPreset, bind, normKey, RESERVED, MODS } from './keys.js';
-import { selectSound, sfx } from './audio.js';
+import { selectSound } from './audio.js';
 export const $ = (s) => document.querySelector(s);
 export const coarse = matchMedia('(pointer:coarse)').matches;
 let ICONS = {};
@@ -30,6 +30,12 @@ const SVG = {
   ret: '<path d="M20 12H8M12 7l-5 5 5 5M4 4v16"/>',
   upAtk: '<path d="M5 19 16 8M14 4h6v6M3 13l8 8"/>',
   upArm: '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6zM9 10h6M9 14h6"/>',
+  heal: '<path d="M12 20s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.4-7 10-7 10zM12 9v6M9 12h6"/>',
+  convert: '<path d="M12 3v18M7 8h10M5 20c2-2 4-3 7-3s5 1 7 3"/>',
+  upConv: '<path d="M12 3v18M7 8h10M5 20c2-2 4-3 7-3s5 1 7 3"/>',
+  upHp: '<path d="M12 20s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.4-7 10-7 10z"/>',
+  upFire: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-5 1-9z"/>',
+  upArch: '<path d="M4 20h16M6 20V9l6-5 6 5v11M10 20v-6h4v6"/>',
   upPick: '<path d="M6 20 14 12M7 6c5-2 10 0 13 5-5-2-9-1-12 1zM17 17h4M19 15v4"/>',
   upAxe: '<path d="M6 20 15 11M12 6l6 6c2-3 1-6-2-8zM17 17h4M19 15v4"/>',
 };
@@ -70,10 +76,14 @@ function infoHTML() {
       f = e.hp / e.maxhp;
     let h = `<div class="one">${X}<div class="head"><img class="por" src="${icon(e.kind, e.team)}" alt=""><div style="min-width:0"><p class="nm">${d.name}</p><p class="sub">${e.kind === 'mine' ? 'Ressource' : teamName(e.team)}</p></div></div>`;
     if (e.kind === 'mine') return h + `<p class="st">Or restant : <b>${Math.max(0, e.gold)}</b></p></div>`;
+    if (e.plan) return h + `<p class="st">Plan posé, pas encore commencé. <b>Clic droit</b> avec un paysan pour le construire.</p><p class="st">L’adversaire ne le voit pas.</p></div>`;
     h += `<div class="hp"><i class="${hpCls(f)}" style="width:${Math.max(0, f * 100).toFixed(1)}%"></i><span>${Math.max(0, Math.ceil(e.hp))} / ${e.maxhp}</span></div>`;
     if (!e.isB) {
       const am = armOf(e);
-      h += `<p class="st">Attaque <b>${atkOf(e)}</b> · Armure <b>${am}</b> (−${Math.round(100 - 1e4 / (100 + am))} %) · Portée <b>${d.rng < 1 ? 1 : d.rng}</b></p>`;
+      h += d.heal
+        ? `<p class="st">Soin <b>${d.heal}</b> PV/s · Armure <b>${am}</b> · Portée <b>${d.rng}</b></p>`
+        : `<p class="st">Attaque <b>${atkOf(e)}</b> · Armure <b>${am}</b> (−${Math.round(100 - 1e4 / (100 + am))} %) · Portée <b>${d.rng < 1 ? 1 : d.rng}</b></p>`;
+      if (d.heal && own(e) && lvl(ME, 'upConv')) h += `<p class="st">Conversion : <b>${e.rest > G.time ? `dans ${Math.ceil(e.rest - G.time)} s` : 'prête'}</b></p>`;
       if (d.bonus) h += `<p class="st">+1 d’attaque contre : <b>${DEF[d.bonus].name}</b></p>`;
       if (own(e)) h += `<p class="st">${statusOf(e)}</p>`;
     } else if (own(e)) {
@@ -87,12 +97,12 @@ function infoHTML() {
           .join('')}</div>`;
       } else if (DEF[e.kind].up)
         h +=
-          `<p class="st">${DEF[e.kind].up.map((k) => `${UPG[k].name} : <b>niv. ${lvl(ME, k)}</b>`).join(' · ')}</p>` +
+          `<p class="st">${DEF[e.kind].up.map((k) => `${UPG[k].name} : <b>${UPG[k].max > 1 ? `niv. ${lvl(ME, k)}${UPG[k].grow ? ` (${TIERS[lvl(ME, k)]})` : ''}` : lvl(ME, k) ? 'acquis' : 'à rechercher'}</b>`).join(' · ')}</p>` +
           (e.kind === 'depot'
             ? `<p class="st">Charge : <b>${carryAmt(e, 'g')}</b> or · <b>${carryAmt(e, 'w')}</b> bois</p>`
             : '');
       else if (DEF[e.kind].supply) h += `<p class="st">Ravitaillement fourni : <b>+${DEF[e.kind].supply}</b></p>`;
-      else if (DEF[e.kind].atk) h += `<p class="st">Attaque <b>${DEF[e.kind].atk}</b> · Portée <b>${DEF[e.kind].rng}</b></p>`;
+      else if (DEF[e.kind].atk) h += `<p class="st">Attaque <b>${atkOf(e)}</b> · Portée <b>${DEF[e.kind].rng}</b></p>`;
       else h += `<p class="st">${DEF[e.kind].desc}</p>`;
     }
     return h + '</div>';
@@ -123,7 +133,11 @@ function statusOf(u) {
     case 'gather':
       return (o.mine ? 'Récolte de l’or' : o.tree != null ? 'Coupe du bois' : 'Rapporte') + c;
     case 'build':
-      return 'Construit : ' + DEF[o.kind || o.b.kind].name;
+      return 'Construit : ' + DEF[o.b.kind].name;
+    case 'heal':
+      return 'Soigne ' + DEF[o.tgt.kind].name.toLowerCase();
+    case 'convert':
+      return `Convertit ${DEF[o.tgt.kind].name.toLowerCase()} : ${Math.round((o.p / 4) * 100)} %`;
   }
   return '';
 }
@@ -140,9 +154,12 @@ function getCmds() {
   else if (units.length) {
     const hasW = units.some((u) => u.kind === 'worker');
     if (G.menu === 'build' && hasW) {
+      const back = () => add('c.back', { svg: 'back', label: 'Retour', fn: () => { G.menu = 'main'; refreshUI(true); } });
       BUILDABLE.forEach((k, i) => {
         const d = DEF[k];
+        if (i === 3) back(); // même disposition que le clavier : E R T Y / F G H / C V B
         add('c.' + k, {
+          line: i === 6,
           img: icon(k),
           label: costTxt(d.cost),
           poor: !afford(ME, d.cost),
@@ -150,14 +167,6 @@ function getCmds() {
           fn: () => startPlace(k, ...hooks.place()),
           tip: { n: d.name, c: d.cost, d: d.desc, r: d.req },
         });
-      });
-      add('c.back', {
-        svg: 'back',
-        label: 'Retour',
-        fn: () => {
-          G.menu = 'main';
-          refreshUI(true);
-        },
       });
     } else {
       add('u.move', {
@@ -188,6 +197,10 @@ function getCmds() {
         },
         tip: { n: 'Tenir la position', d: 'Reste sur place et frappe à portée.' },
       });
+      if (units.some((u) => u.kind === 'monk')) {
+        add('u.heal', { svg: 'heal', label: 'Soigner', fn: () => startTarget('heal'), tip: { n: 'Soigner', d: 'Choisissez un allié blessé. Au repos, le moine soigne tout seul.' } });
+        if (lvl(ME, 'upConv')) add('u.convert', { svg: 'convert', label: 'Convertir', off: units.every((u) => u.kind !== 'monk' || convRefusal(u)), fn: () => startTarget('convert'), tip: { n: 'Convertir', d: '4 secondes à moins de 6 m. Entre 6 et 12 m la jauge attend, au-delà elle est perdue. Repos de 2 minutes ensuite.' } });
+      }
       if (hasW) {
         add('u.gather', {
           svg: 'gather',
@@ -199,7 +212,7 @@ function getCmds() {
           svg: 'build',
           label: 'Bâtir',
           fn: () => {
-            G.menu = 'build'; sfx('plan');
+            G.menu = 'build';
             refreshUI(true);
           },
           tip: { n: 'Construire', d: 'Ouvre la liste des bâtiments.' },
@@ -223,7 +236,7 @@ function getCmds() {
         svg: 'cancel',
         label: 'Annuler',
         fn: () => cancelBuilding(b),
-        tip: { n: 'Annuler la construction', d: 'Rembourse 75 % du coût.' },
+        tip: b.plan ? { n: 'Retirer le plan', d: 'Rembourse la totalité du coût.' } : { n: 'Annuler la construction', d: 'Rembourse 75 % du coût.' },
       });
     else {
       for (const k of d.train || []) {
@@ -244,7 +257,7 @@ function getCmds() {
             s: u.sup,
             d: u.desc + (u.bonus ? ` +1 d’attaque contre : ${DEF[u.bonus].name}.` : ''),
             r: u.req,
-            st: `Vie ${u.hp} · Attaque ${u.atk} · Armure ${u.arm} · Portée ${u.rng < 1 ? 1 : u.rng}`,
+            st: u.heal ? `Vie ${maxHp(k, ME)} · Soin ${u.heal} PV/s · Portée ${u.rng}` : `Vie ${maxHp(k, ME)} · Attaque ${u.atk} · Armure ${u.arm} · Portée ${u.rng < 1 ? 1 : u.rng}`,
           },
         });
       }
@@ -263,9 +276,9 @@ function getCmds() {
               k,
             ),
           tip: {
-            n: `${u.name}, niveau ${lv + 1}`,
+            n: u.max > 1 ? `${u.name}, niveau ${lv + 1}` : u.name,
             c,
-            d: u.desc + ` Niveau actuel : ${lv}/${u.max}. Chaque niveau coûte 10 % de plus.`,
+            d: u.desc + (u.max > 1 ? ` Niveau actuel : ${lv}/${u.max}. Chaque niveau coûte ${Math.round(((u.grow || 1.1) - 1) * 100)} % de plus.` : ' Recherche unique.') + (u.grow ? ` Aspect : ${TIERS[lv + 1]}.` : ''),
           },
         });
       }
@@ -313,7 +326,7 @@ export function refreshUI(force) {
   G.cmdL = L;
   const h = L.map(
     (c, i) =>
-      `<button class="cmd${c.poor ? ' poor' : ''}${c.off ? ' off' : ''}${c.go ? ' go' : ''}" data-i="${i}" aria-label="${c.tip ? c.tip.n : c.label}">${c.key ? `<span class="k">${esc(keyName(c.key))}</span>` : ''}${c.img ? `<img src="${c.img}" alt="">` : svg(c.svg)}<span class="lb">${c.label}</span></button>`,
+      `<button class="cmd${c.poor ? ' poor' : ''}${c.off ? ' off' : ''}${c.go ? ' go' : ''}${c.line ? ' line' : ''}" data-i="${i}" aria-label="${c.tip ? c.tip.n : c.label}">${c.key ? `<span class="k">${esc(keyName(c.key))}</span>` : ''}${c.img ? `<img src="${c.img}" alt="">` : svg(c.svg)}<span class="lb">${c.label}</span></button>`,
   ).join('');
   if (h !== lastCmdH) {
     $('#cmds').innerHTML = h;
@@ -338,6 +351,8 @@ export function refreshUI(force) {
         move: 'Choisissez la destination',
         gather: 'Choisissez une mine d’or ou un arbre',
         rally: 'Choisissez le point de ralliement',
+        heal: 'Choisissez l’allié à soigner',
+        convert: 'Choisissez l’unité ennemie à convertir',
       }[G.mode.cmd] + (G.lastTouch ? ' (la mini-carte marche aussi)' : '');
   else if (G.box) ht = 'Sélection au cadre';
   hint.hidden = !ht;

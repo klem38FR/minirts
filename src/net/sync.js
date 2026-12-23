@@ -1,13 +1,13 @@
 // Synchronisation. L'hôte (camp 0) simule tout et envoie au camp 1 des instantanés différentiels.
 // L'invité ne reçoit que ce que son camp voit : le brouillard de guerre est appliqué chez l'hôte.
-import { TS, MW, NT, DEF, UPG, GRASS, TREE, WATER } from '../config.js';
+import { TS, MW, NT, DEF, UPG, GRASS, TREE, WATER, CONV } from '../config.js';
 import { G, setG, bus, terrain, wood, bmap, stump, VIS, tIdx, tileOf, ME } from '../sim/state.js';
 import { genMap } from '../sim/map.js';
 import { newState } from '../sim/world.js';
-import { seeEnt, seenBy, freeB, updVis, rebuildGrid } from '../sim/core.js';
+import { seeEnt, seenBy, freeB, updVis, rebuildGrid, lvl } from '../sim/core.js';
 
 const KINDS = Object.keys(DEF), ITEMS = [...KINDS, ...Object.keys(UPG)];
-const ORD = ['idle', 'move', 'amove', 'attack', 'gather', 'build', 'hold'];
+const ORD = ['idle', 'move', 'amove', 'attack', 'gather', 'build', 'hold', 'heal', 'convert'];
 export const SNAP_EVERY = 3; // pas de simulation entre deux instantanés : 10 par seconde
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -18,24 +18,25 @@ function order(o, full) {
   if (o.t === 'move' || o.t === 'amove') return [t, Math.round(o.x), Math.round(o.y), o.tgt ? 1 : 0];
   if (o.t === 'attack') return [t, Math.round(o.tgt.x), Math.round(o.tgt.y), KINDS.indexOf(o.tgt.kind)];
   if (o.t === 'gather') return o.mine ? [t, o.mine.x, o.mine.y, 1] : o.tree != null ? [t, o.tree, 0, 2] : [t, o.drop ? o.drop.x : 0, o.drop ? o.drop.y : 0, 3];
-  const b = o.b || o;
-  return [t, b.tx, b.ty, KINDS.indexOf(b.kind), o.b ? 1 : 0];
+  if (o.t === 'heal' || o.t === 'convert') return [t, Math.round(o.tgt.x), Math.round(o.tgt.y), KINDS.indexOf(o.tgt.kind), o.p ? Math.round((o.p / CONV.time) * 20) / 20 : 0];
+  const b = o.b;
+  return [t, b.tx, b.ty, KINDS.indexOf(b.kind), b.id];
 }
 function record(e, full) {
   const k = KINDS.indexOf(e.kind);
   if (e.kind === 'mine') return [e.id, k, 2, e.tx, e.ty, e.gold];
-  if (e.isB) return [e.id, k, e.team, e.tx, e.ty, Math.ceil(e.hp), e.done ? 1 : 0, Math.round(e.prog * 200) / 200, full ? e.queue.map((q) => ITEMS.indexOf(q)) : 0, full ? r1(e.qp) : 0, full && e.rally ? [Math.round(e.rally.x), Math.round(e.rally.y)] : 0];
-  return [e.id, k, e.team, r1(e.x), r1(e.y), Math.round(e.dir * 100) / 100, Math.ceil(e.hp), (e.moving ? 1 : 0) | (e.working ? 2 : 0) | (e.inside ? 4 : 0), e.carry ? (e.carry.t === 'g' ? e.carry.n : -e.carry.n) : 0, Math.round(e.atkAt * 100) / 100, order(e.order, full), full ? e.oq.map((o) => order(o, true)) : 0];
+  if (e.isB) return [e.id, k, e.team, e.tx, e.ty, Math.ceil(e.hp), e.plan ? 2 : e.done ? 1 : 0, Math.round(e.prog * 200) / 200, full ? e.queue.map((q) => ITEMS.indexOf(q)) : 0, full ? r1(e.qp) : 0, full && e.rally ? [Math.round(e.rally.x), Math.round(e.rally.y)] : 0, e.maxhp];
+  return [e.id, k, e.team, r1(e.x), r1(e.y), Math.round(e.dir * 100) / 100, Math.ceil(e.hp), (e.moving ? 1 : 0) | (e.working ? 2 : 0) | (e.inside ? 4 : 0), e.carry ? (e.carry.t === 'g' ? e.carry.n : -e.carry.n) : 0, Math.round(e.atkAt * 100) / 100, order(e.order, full), full ? e.oq.map((o) => order(o, true)) : 0, e.maxhp, Math.round(e.cv * 20) / 20, full && e.rest > G.time ? r1(e.rest) : 0];
 }
 export class HostSync {
   constructor() { this.reset(); }
-  reset() { this.known = new Map(); this.ev = []; this.shots = new WeakSet(); this.up = ''; }
+  reset() { this.known = new Map(); this.ev = []; this.shots = new WeakSet(); this.up = ''; this.gear = 0; }
   /** Événement ponctuel pour l'invité. */
   event(...a) { if (this.ev.length < 400) this.ev.push(a); }
   sees(x, y) { return !!VIS[1][tIdx(tileOf(x), tileOf(y))]; }
   snapshot() {
     const e = [], x = [], p = [], live = new Set();
-    for (const en of G.ents) {
+    for (const en of G.plans.length ? [...G.ents, ...G.plans.filter((q) => q.team === 1)] : G.ents) {
       if (en.dead || (en.team === 0 && (en.inside || !seeEnt(en, 1)))) continue;
       live.add(en.id);
       const s = JSON.stringify(record(en, en.team === 1)), k = this.known.get(en.id);
@@ -51,9 +52,12 @@ export class HostSync {
       x.push([id, !en || en.dead ? 1 : 0]);
       this.known.delete(id);
     }
-    for (const q of G.proj) if (!this.shots.has(q)) { this.shots.add(q); if (q.team === 1 || this.sees(q.x, q.y) || this.sees(q.tx, q.ty)) p.push([q.k === 'stone' ? 1 : 0, Math.round(q.sx), Math.round(q.sy), Math.round(q.tx), Math.round(q.ty), Math.round(q.t * 1e3) / 1e3, Math.round(q.T * 1e3) / 1e3, q.att && q.att.isB ? 1 : 0, q.tgt && q.tgt.isB ? 1 : 0, q.team]); }
+    for (const q of G.proj) if (!this.shots.has(q)) { this.shots.add(q); if (q.team === 1 || this.sees(q.x, q.y) || this.sees(q.tx, q.ty)) p.push([q.k === 'stone' ? 1 : 0, Math.round(q.sx), Math.round(q.sy), Math.round(q.tx), Math.round(q.ty), Math.round(q.t * 1e3) / 1e3, Math.round(q.T * 1e3) / 1e3, q.att && q.att.isB ? 1 : 0, q.tgt && q.tgt.isB ? 1 : 0, q.team, q.fire ? 1 : 0]); }
     const up = JSON.stringify(G.upg[1]), o = { k: 's', T: Math.round(G.time * 1e3) / 1e3, r: G.res[1].map(Math.floor) };
     if (up !== this.up) o.up = JSON.parse((this.up = up));
+    // L'équipement adverse n'est connu qu'à la vue d'un soldat qui le porte.
+    const gear = lvl(0, 'upAtk') * 8 + lvl(0, 'upArm');
+    if (gear !== this.gear && G.ents.some((q) => q.team === 0 && !q.dead && (q.kind === 'soldier' || q.kind === 'archer' || q.kind === 'knight') && seeEnt(q, 1))) o.g = this.gear = gear;
     if (e.length) o.e = e.map((s) => JSON.parse(s));
     if (x.length) o.x = x;
     if (p.length) o.p = p;
@@ -76,7 +80,8 @@ function readOrder(a) {
   if (t === 'move' || t === 'amove') return { t, x: n(x), y: n(y), tgt: q ? { x: n(x), y: n(y) } : null };
   if (t === 'attack') return { t, tgt: { x: n(x), y: n(y), kind: KINDS[q] || 'worker', dead: false } };
   if (t === 'gather') return q === 1 ? { t, mine: { x: n(x), y: n(y) } } : q === 2 ? { t, tree: n(x) } : { t, drop: { x: n(x), y: n(y) } };
-  if (t === 'build') { const kind = KINDS[q]; return DEF[kind]?.B ? { t, kind, tx: n(x), ty: n(y), b: b ? { kind, tx: n(x), ty: n(y) } : null } : { t: 'idle' }; }
+  if (t === 'heal' || t === 'convert') return { t, tgt: { x: n(x), y: n(y), kind: KINDS[q] || 'worker', dead: false }, p: n(b) * CONV.time };
+  if (t === 'build') { const kind = KINDS[q]; return DEF[kind]?.B ? { t, b: G.byId.get(b) || { kind, tx: n(x), ty: n(y) } } : { t: 'idle' }; }
   return { t };
 }
 export const alpha = (now) => Math.max(0, Math.min(1, (now - G.snapAt) / 1000 / G.snapDt));
@@ -92,13 +97,17 @@ export function applyStart(m, now) {
   rebuildGrid();
   updVis();
 }
-function make(id, kind, team) {
+function make(id, kind, team, plan) {
   const d = DEF[kind], base = { id, kind, team, dead: false, hp: d.hp, maxhp: d.hp, flash: 0, isB: !!d.B };
-  const e = d.B ? { ...base, w: d.w, h: d.h, r: (d.w * TS) / 2, queue: [], qp: 0, rally: null, seen: 0, done: true, prog: 1, gold: 0 } : { ...base, r: d.r, oq: [], order: { t: 'idle' }, carry: null, dist: 0, atkAt: -99, dir: 0, cd: 0, fresh: true };
-  G.ents.push(e);
+  const e = d.B ? { ...base, w: d.w, h: d.h, r: (d.w * TS) / 2, queue: [], qp: 0, rally: null, seen: 0, done: true, prog: 1, gold: 0, plan: !!plan } : { ...base, r: d.r, oq: [], order: { t: 'idle' }, carry: null, dist: 0, atkAt: -99, dir: 0, cd: 0, cv: 0, rest: 0, fresh: true };
+  (plan ? G.plans : G.ents).push(e);
   G.byId.set(id, e);
   return e;
 }
+const settle = (e, first) => {
+  for (let y = e.ty; y < e.ty + e.h; y++) for (let x = e.tx; x < e.tx + e.w; x++) if (tIdx(x, y) < NT) bmap[tIdx(x, y)] = e.id;
+  if (!first) bus.built(e);
+};
 export function applySnap(m, now, first) {
   const al = first ? 1 : alpha(now), gap = (now - G.snapAt) / 1000;
   for (const u of G.ents) if (!u.isB) { const dx = u.x - u.px, dy = u.y - u.py; u.dist -= (1 - al) * Math.hypot(dx, dy); u.px += dx * al; u.py += dy * al; u.x = u.px + dx * (1 - al); u.y = u.py + dy * (1 - al); }
@@ -107,22 +116,28 @@ export function applySnap(m, now, first) {
   G.time = n(m.T);
   G.res[1] = [n(m.r?.[0]), n(m.r?.[1])];
   if (m.up) for (const k in UPG) G.upg[1][k] = n(m.up[k]);
+  if (Number.isInteger(m.g)) G.upg[0] = { upAtk: (m.g >> 3) & 7, upArm: m.g & 7 };
   for (const a of m.e || []) {
     const kind = KINDS[a[1]], id = a[0];
     if (!kind || !Number.isInteger(id)) continue;
-    const e = G.byId.get(id) || make(id, kind, n(a[2]));
+    const e = G.byId.get(id) || make(id, kind, n(a[2]), a[6] === 2 && DEF[kind].B);
     if (e.isB) {
       if (e.tx == null) {
         e.tx = n(a[3]) | 0; e.ty = n(a[4]) | 0; e.x = (e.tx + e.w / 2) * TS; e.y = (e.ty + e.h / 2) * TS;
-        for (let y = e.ty; y < e.ty + e.h; y++) for (let x = e.tx; x < e.tx + e.w; x++) if (tIdx(x, y) < NT) bmap[tIdx(x, y)] = id;
-        if (!first) bus.built(e);
+        if (!e.plan) settle(e, first);
+      } else if (e.plan && a[6] !== 2) {
+        e.plan = false; // le premier coup de marteau a été donné
+        G.plans = G.plans.filter((q) => q !== e);
+        G.ents.push(e);
+        settle(e, first);
       }
       if (kind === 'mine') { e.gold = n(a[5]); continue; }
       const hp = n(a[5]); if (hp < e.hp && !first) e.flash = 0.12; e.hp = hp;
-      e.done = !!a[6]; e.prog = n(a[7], 1); e.queue = (a[8] || []).map((i) => ITEMS[i]).filter(Boolean); e.qp = n(a[9]);
+      e.maxhp = n(a[11], e.maxhp); e.done = a[6] === 1; e.prog = n(a[7], 1); e.queue = (a[8] || []).map((i) => ITEMS[i]).filter(Boolean); e.qp = n(a[9]);
       e.rally = a[10] ? { x: n(a[10][0]), y: n(a[10][1]) } : null;
       continue;
     }
+    if (e.team !== a[2]) { e.team = n(a[2]); G.sel = G.sel.filter((q) => q !== e); }
     const x = n(a[3]), y = n(a[4]), hp = n(a[6]);
     if (e.fresh || Math.hypot(x - e.px, y - e.py) > 3 * TS) { e.px = x; e.py = y; e.fresh = false; }
     e.x = x; e.y = y; e.dir = n(a[5]);
@@ -130,16 +145,16 @@ export function applySnap(m, now, first) {
     e.moving = !!(a[7] & 1); e.working = !!(a[7] & 2); e.inside = !!(a[7] & 4);
     const c = n(a[8]); e.carry = c ? { t: c > 0 ? 'g' : 'w', n: Math.abs(c) } : null;
     e.atkAt = n(a[9], -99); e.order = readOrder(a[10]); e.oq = (a[11] || []).map(readOrder);
+    e.maxhp = n(a[12], e.maxhp); e.cv = n(a[13]); e.rest = n(a[14]);
   }
   for (const u of G.ents) if (!u.isB) u.dist += Math.hypot(u.x - u.px, u.y - u.py);
-  for (const [id, died] of m.x || []) { const e = G.byId.get(id); if (!e) continue; e.dead = true; if (!died) e.hidden = true; if (e.isB) freeB(e); G.byId.delete(id); }
+  for (const [id, died] of m.x || []) { const e = G.byId.get(id); if (!e) continue; e.dead = true; if (!died) e.hidden = true; if (e.plan) G.plans = G.plans.filter((q) => q !== e); else if (e.isB) freeB(e); G.byId.delete(id); }
   if (m.x) G.ents = G.ents.filter((e) => !e.dead);
-  for (const a of m.p || []) G.proj.push({ k: a[0] ? 'stone' : 'arrow', sx: n(a[1]), sy: n(a[2]), tx: n(a[3]), ty: n(a[4]), t: n(a[5]), T: Math.max(0.05, n(a[6], 0.5)), att: { isB: !!a[7] }, tgt: { isB: !!a[8] }, team: n(a[9]) });
+  for (const a of m.p || []) G.proj.push({ k: a[0] ? 'stone' : 'arrow', sx: n(a[1]), sy: n(a[2]), tx: n(a[3]), ty: n(a[4]), t: n(a[5]), T: Math.max(0.05, n(a[6], 0.5)), att: { isB: !!a[7] }, tgt: { isB: !!a[8] }, team: n(a[9]), fire: !!a[10] });
   for (const v of m.v || []) event(v);
 }
 function event([t, a, b, c, d, e]) {
   if (t === 'm') bus.msg(String(a).slice(0, 200), b === 'bad' || b === 'good' ? b : '', ME);
-  else if (t === 's') bus.snd(String(a), n(b), n(c), n(d, 2));
   else if (t === 'f') { const en = G.byId.get(d) || (DEF[KINDS[e]]?.B ? { kind: KINDS[e], isB: true, w: DEF[KINDS[e]].w } : null); if (en || a === 'impact') bus.fx(String(a), n(b), n(c), en); }
   else if (t === 't') { if (a >= 0 && a < NT && terrain[a] === TREE) { terrain[a] = GRASS; stump[a] = 1; wood[a] = 0; bus.tree(a); } }
   else if (t === 'a') bus.alert(ME, n(a), n(b), !!c);
@@ -149,7 +164,6 @@ function event([t, a, b, c, d, e]) {
 export function hostEvents(h) {
   return {
     msg: (t, cls) => h.event('m', t, cls || ''),
-    snd: (name, x, y, team) => { if (team === 1 || h.sees(x, y)) h.event('s', name, Math.round(x), Math.round(y), team); },
     fx: (t, x, y, e) => { if (h.sees(x, y)) h.event('f', t, Math.round(x), Math.round(y), e ? e.id : 0, e ? KINDS.indexOf(e.kind) : 0); },
     tree: (i) => h.event('t', i),
     alert: (x, y, big) => h.event('a', Math.round(x), Math.round(y), big ? 1 : 0),

@@ -413,10 +413,18 @@ def heater(m, hu, s, wname):
     m.grid(lambda u, v: pt(u, min(v, .995)), n1, n2, BLUE, 'shield', wname)
     m.grid(lambda u, v: pt(u, min(v, .995), -.014), n1, n2, WOOD_D, 'woodz', wname)
     edge = [pt(0, v / 14) for v in range(15)] + [pt(1, v / 14) for v in range(14, -1, -1)]
-    m.tube(edge, .0105, 6, GOLD, 'gold', wname)
-    m.tube([pt(u / 8, 0) for u in range(9)], .0105, 6, GOLD, 'gold', wname)
+    m.tube(edge, .020, 6, STEEL, 'armor', wname)
+    m.tube([pt(u / 8, 0) for u in range(9)], .020, 6, STEEL, 'armor', wname)
     mt = M(((0, 0, o, 0), (0, -1, 0, 0), (o, 0, 0, 0), (0, 0, 0, 1)))
     emblem(m, mt @ T(0, .03, .001), .19, .007, wname, bend=lambda x, y: bulge(x))
+    for u, v in ((.5, .035), (.12, .06), (.88, .06), (.15, .36), (.85, .36), (.5, .93)):      # clous
+        m.sphere(pt(u, v, .008), .020, STEEL, 'armor', 8, 5, w=wname)
+    keep_p = m.part; m.part = 12                 # niveau 3 et plus : umbo ciselé
+    m.sphere(pt(.5, .80, .006), (.040, .040, .040), STEEL, 'armor', 10, 6, w=wname)
+    m.part = 13                                  # niveau 4 et plus : pointes d'obsidienne
+    for u in (.05, .95):
+        q = pt(u, .02); m.cyl(q, q + V((0, -.09, (u - .5) * .10 * o)), .022, .002, 6, STEEL, 'armor', w=wname)
+    m.part = keep_p
     m.box((-o * .004, 0, 0), (.02, .11, .028), LEA, 'leather', w=wname)
     m.xf = keep
 
@@ -605,6 +613,66 @@ def hood(m, col, mat, w):
     m.tube([c + V((0, .09, .09)), c + V((0, .16, .06)), c + V((0, .19, -.02)), c + V((0, .18, -.14))], .032, 8, col, mat, w, taper=.25)
 
 
+# ------------------------------------------------------------ niveaux d'équipement
+# La Forge change la teinte des matières « armor » et « weapon » (nuanceur) et découvre ces parties :
+#   armure 10 (cuir et plus), 11 (fer et plus), 12 (or et plus), 13 (obsidienne), 14 (cimier)
+#   arme   15 (cuir et plus), 16 (fer et plus), 17 (obsidienne), 18 (houppe)
+#   19 heaume du cavalier (fer et plus), 20 tête et cale du cavalier (toile et cuir)
+def pauldrons(m, b, k=1.0):
+    """Spallières à lames qui s'étoffent avec le niveau."""
+    keep = m.part
+    for s in (1, -1):
+        n = b.w('uparm.' + ('L' if s > 0 else 'R')); o = side(SH, s)
+        m.part = 11
+        for j, (r, z) in enumerate(((.098, .022), (.090, -.030), (.080, -.075))):
+            c = o + V((s * (.020 + .020 * j), 0, z))
+            m.sphere(c, (r * k, r * 1.06 * k, r * .72 * k), STEEL, 'armor', 14, 7, lambda p, q, r=r: V((p.x, p.y, max(p.z, -.10 * r))), n)
+        m.part = 12
+        m.tube([o + V((s * .02 + .100 * k * math.cos(a) * s, .100 * k * math.sin(a), .030)) for a in [rad(q) for q in range(-90, 91, 30)]], .012, 6, STEEL, 'armor', n)
+        m.part = 13
+        for a, l in ((0, .13), (42, .10), (-42, .10)):
+            d = V((s * math.cos(rad(a)) * .72, math.sin(rad(a)) * .72, .70)); q = o + V((s * .02, 0, .02)) + d * .075 * k
+            m.loft([(q, .022, .018, d), (q + d * l * .55, .013, .011, d), (q + d * l, .001, .001, d)], 5, STEEL, 'armor', n, smooth=False)
+    m.part = keep
+
+
+def plume(m, w, z=1.86, k=1.0):
+    """Cimier : porte-plumet d'obsidienne et haut panache aux couleurs du camp."""
+    keep = m.part; m.part = 14
+    m.cyl((0, .01, z - .02), (0, .01, z + .06), .030 * k, .020 * k, 8, STEEL, 'armor', w=w)
+    rn = random.Random(7)
+    for i in range(7):
+        a = (i - 3) * .20; L = (.46 - .035 * abs(i - 3)) * k
+        pts = [V((math.sin(a) * L * t * .55, .02 + .42 * k * t ** 1.8, z + .04 + L * math.sin(min(1.0, t * 1.02) * 2.2) * .80)) for t in (0, .2, .4, .6, .8, 1)]
+        rg = []
+        for j, q in enumerate(pts):
+            d = pts[min(j + 1, 5)] - pts[max(j - 1, 0)]; r = (.018, .040, .050, .048, .038, .006)[j] * k
+            rg.append((q, r * .62, r, d))
+        m.loft(rg, 7, mul(BLUE, 1.0 + rn.uniform(-.18, .22)), 'team', w)
+    m.part = keep
+
+
+def tassel(m, y, w, k=1.0):
+    """Houppe de crin sous le fer d'une arme d'hast (repère d'outil, axe -Y)."""
+    keep = m.part; m.part = 18
+    m.loft([((0, y + .03, 0), .024 * k, .024 * k, (0, 1, 0)), ((0, y + .08, 0), .060 * k, .060 * k, (0, 1, 0)), ((0, y + .22, 0), .068 * k, .068 * k, (0, 1, 0)), ((0, y + .32, 0), .030 * k, .030 * k, (0, 1, 0))], 10, BLUE, 'team', w)
+    m.part = keep
+
+
+def spearhead(m, y, w, k=1.0):
+    """Fer de lance (repère d'outil, axe -Y) : douille, ailerons, puis lame d'obsidienne éclatée."""
+    keep = m.part
+    m.loft([((0, y + .13, 0), .019, .019, (0, -1, 0)), ((0, y, 0), .016, .016, (0, -1, 0)), ((0, y - .04, 0), .012, .010, (0, -1, 0)), ((0, y - .12, 0), .050 * k, .010, (0, -1, 0)), ((0, y - .36 * k, 0), .001, .001, (0, -1, 0))], 8, STEEL, 'weapon', w, smooth=False)
+    m.part = 15
+    for j in range(5): m.cyl((0, y + .17 + j * .035, 0), (0, y + .19 + j * .035, 0), .022, .022, 8, LEA, 'leather', w=w)
+    m.part = 16
+    for s in (1, -1): m.loft([((s * .012, y + .03, 0), .010, .020, (s, 0, 0)), ((s * .06 * k, y + .01, 0), .008, .016, (s, -.4, 0)), ((s * .105 * k, y - .045, 0), .001, .002, (s, -.8, 0))], 6, STEEL, 'weapon', w, smooth=False)
+    m.part = 17
+    for s in (1, -1):
+        for q, l in ((-.10, .075), (-.18, .060)): m.loft([((s * .022, y + q, 0), .008, .030, (s, -.3, 0)), ((s * (.022 + l) * k, y + q - .06, 0), .001, .002, (s, -.7, 0))], 5, STEEL, 'weapon', w, smooth=False)
+    m.part = keep
+
+
 # ------------------------------------------------------------ lancier
 def soldier():
     rig = Rig('soldier'); hu = Human(rig); m = MB(12); b = Body(m, hu)
@@ -622,34 +690,34 @@ def soldier():
     for s in (1, -1):
         b.arm(s, [(-.04, .072), (.08, .073), (.3, .064), (.5, .057), (.7, .052), (.8, .050), (.82, .04)], '#8b939a', 'mail')
         b.arm(s, [(.78, .045), (.80, .05), (.96, .040), (1.0, .044), (1.01, .034)], LEA, 'leather')
-        m.sphere(side(SH, s) + V((s * .012, 0, .005)), (.080, .084, .062), STEEL, 'steel', 14, 8, lambda p, n: V((p.x - s * .012, p.y, max(p.z, -.03))), 'uparm.' + ('L' if s > 0 else 'R'))
+        m.sphere(side(SH, s) + V((s * .012, 0, .005)), (.080, .084, .062), STEEL, 'armor', 14, 8, lambda p, n: V((p.x - s * .012, p.y, max(p.z, -.03))), 'uparm.' + ('L' if s > 0 else 'R'))
         b.fist(s, '#6d5136', 'leather')
         b.leg(s, [(.95, .07), (.8, .070), (.62, .066), (.5, .054), (.4, .041), (.3, .038), (.18, .034), (.08, .036)], '#4a4038', 'cloth')
         n = 'L' if s > 0 else 'R'
-        m.sphere((s * .1, -.028, .5), (.056, .050, .062), STEEL, 'steel', 12, 8, w={'thigh.' + n: .5, 'shin.' + n: .5})
-        m.loft([((s * .102, -.012, .45), .064, .064), ((s * .103, -.006, .36), .068, .070), ((s * .105, .004, .24), .056, .060), ((s * .105, .010, .13), .049, .053)], 14, STEEL, 'steel', 'shin.' + n, (False, False))
+        m.sphere((s * .1, -.028, .5), (.056, .050, .062), STEEL, 'armor', 12, 8, w={'thigh.' + n: .5, 'shin.' + n: .5})
+        m.loft([((s * .102, -.012, .45), .064, .064), ((s * .103, -.006, .36), .068, .070), ((s * .105, .004, .24), .056, .060), ((s * .105, .010, .13), .049, .053)], 14, STEEL, 'armor', 'shin.' + n, (False, False))
         b.boot(s, '#33251a', .02, cuff=.16)
     # fauchon au côté
     m.box((.195, .06, .86), (.022, .045, .40), LEA_D, 'leather', R('X', -18), .006, w={'hips': .7, 'thigh.L': .3})
     m.box((.180, -.005, 1.065), (.024, .13, .018), STEEL_D, 'steel', R('X', -18), .004, w='hips'); m.cyl((.18, -.01, 1.07), (.176, -.045, 1.17), .012, .012, 8, LEA, 'leather', w='hips'); m.sphere((.175, -.05, 1.185), .02, GOLD, 'gold', 8, 6, w='hips')
     m.part = 5     # chapel de fer
-    m.loft([((0, 0, 1.708), .168, .184, None, STEEL_D), ((0, 0, 1.722), .170, .186), ((0, .002, 1.752), .112, .130), ((0, .004, 1.80), .101, .119), ((0, .006, 1.845), .070, .086), ((0, .008, 1.868), .02, .026)], 26, STEEL, 'steel', 'head')
-    m.tube([(0, y, z) for y, z in ((-.127, 1.755), (-.112, 1.812), (-.07, 1.857), (.01, 1.876), (.085, 1.857), (.124, 1.812), (.134, 1.755))], .008, 6, STEEL_D, 'steel', 'head')
+    m.loft([((0, 0, 1.708), .168, .184, None, STEEL_D), ((0, 0, 1.722), .170, .186), ((0, .002, 1.752), .112, .130), ((0, .004, 1.80), .101, .119), ((0, .006, 1.845), .070, .086), ((0, .008, 1.868), .02, .026)], 26, STEEL, 'armor', 'head')
+    m.tube([(0, y, z) for y, z in ((-.127, 1.755), (-.112, 1.812), (-.07, 1.857), (.01, 1.876), (.085, 1.857), (.124, 1.812), (.134, 1.755))], .008, 6, STEEL_D, 'armor', 'head')
     m.part = 6     # cervelière à nasal
-    m.loft([((0, .004, 1.690), .094, .114), ((0, .004, 1.75), .096, .116), ((0, .006, 1.80), .084, .103), ((0, .01, 1.85), .05, .066), ((0, .012, 1.885), .012, .015)], 22, STEEL, 'steel', 'head')
-    m.loft([((0, .004, 1.688), .099, .119), ((0, .004, 1.712), .099, .119)], 22, GOLD, 'gold', 'head', (False, False), smooth=False)
-    m.box((0, -.124, 1.668), (.022, .010, .085), STEEL, 'steel', bev=.003, w='head')
+    m.loft([((0, .004, 1.690), .094, .114), ((0, .004, 1.75), .096, .116), ((0, .006, 1.80), .084, .103), ((0, .01, 1.85), .05, .066), ((0, .012, 1.885), .012, .015)], 22, STEEL, 'armor', 'head')
+    m.loft([((0, .004, 1.688), .099, .119), ((0, .004, 1.712), .099, .119)], 22, STEEL, 'armor', 'head', (False, False), smooth=False)
+    m.box((0, -.124, 1.668), (.022, .010, .085), STEEL, 'armor', bev=.003, w='head')
     m.part = 7
     b.beard('#3c2817', .02)
     m.part = 0
     # lance
     keep = m.xf; m.xf = hu.hand_mtx(-1, True)
     m.loft([((0, 1.02, 0), .012, .012, (0, -1, 0)), ((0, .9, 0), .0155, .0155, (0, -1, 0)), ((0, -1.05, 0), .0135, .0135, (0, -1, 0))], 8, WOOD, 'woody', 'tool.R')
-    m.loft([((0, -1.00, 0), .019, .019, (0, -1, 0)), ((0, -1.13, 0), .015, .015, (0, -1, 0)), ((0, -1.16, 0), .012, .010, (0, -1, 0)), ((0, -1.23, 0), .038, .008, (0, -1, 0)), ((0, -1.42, 0), .001, .001, (0, -1, 0))], 8, STEEL, 'steel', 'tool.R', smooth=False)
+    spearhead(m, -1.13, 'tool.R', 1.15); tassel(m, -1.10, 'tool.R')
     m.cyl((0, 1.0, 0), (0, 1.08, 0), .016, .003, 8, STEEL_D, 'steel', w='tool.R')
     m.grid(lambda u, v: V((.012 + u * .30, -.93 + v * .17 * (1 - u * .55) + .03 * u, .014 * math.sin(u * 7))), 6, 2, BLUE, 'team', 'tool.R')
     m.xf = keep
-    heater(m, hu, 1, 'tool.L')
+    heater(m, hu, 1, 'tool.L'); pauldrons(m, b); plume(m, 'head', 1.865)
 
     SHL = lambda P, x=.30, y=-.24, z=1.14, nx=.62: P.update({'handL': ((x, y, z), (.8, .3, -.6)), 'toolL': ((.04, 0, 1), 'x', (nx, -.8, 0))})
 
@@ -688,7 +756,7 @@ def archer():
     emblem(m, FRONT(.0, -.137, 1.25), .075, .007, {'chest': .7, 'spine': .3})
     for s in (1, -1):
         b.arm(s, [(-.03, .070), (.08, .070), (.18, .068), (.2, .075), (.34, .066), (.36, .060), (.5, .056), (.68, .050), (.8, .046), (.86, .044)], '#a08a62', 'cloth')
-        b.arm(s, [(.70, .048), (.72, .053), (.95, .040), (.99, .042), (1.0, .03)], LEA, 'leather')
+        b.arm(s, [(.70, .050), (.72, .056), (.95, .043), (.99, .045), (1.0, .03)], STEEL, 'armor')
         b.fist(s, SKIN)
         b.leg(s, [(.95, .07), (.8, .070), (.62, .064), (.5, .058), (.4, .057), (.3, .055), (.18, .042), (.08, .038)], '#5a4a36', 'cloth')
         b.boot(s, '#5b3b22', .03, cuff=.36)
@@ -708,7 +776,14 @@ def archer():
     m.grid(lambda u, v: V((.104 + .012 * math.sin(u * 3), .0 + u * .24, 1.77 + .16 * math.sin(u * 2.1) + (v - .5) * .05 * math.sin(min(1, u * 1.15 + .12) * math.pi) ** .6)), 10, 2, '#e8dfc8', 'cloth', 'head')
     m.part = 7
     b.beard('#7b4a22', .045)
+    # plastron de brigandine et armet léger, selon le niveau
+    m.part = 10
+    m.loft([((0, .0, 1.10), .173, .128), ((0, -.002, 1.20), .182, .134), ((0, -.003, 1.30), .194, .137), ((0, -.002, 1.385), .188, .126), ((0, .006, 1.43), .150, .104)], 20, STEEL, 'armor', b.w(w_torso), (False, False), expo=.9)
+    for s in (1, -1): m.sphere(side(SH, s) + V((s * .012, 0, .008)), (.084, .088, .066), STEEL, 'armor', 14, 8, lambda p, n: V((p.x, p.y, max(p.z, -.03))), 'uparm.' + ('L' if s > 0 else 'R'))
+    m.part = 11
+    m.loft([((0, .012, 1.735), .121, .140), ((0, .012, 1.75), .124, .143), ((0, .012, 1.765), .114, .134), ((0, .013, 1.82), .102, .122), ((0, .016, 1.872), .066, .082), ((0, .018, 1.892), .012, .015)], 22, STEEL, 'armor', 'head')
     m.part = 0
+    pauldrons(m, b, .94); plume(m, 'head', 1.885, .92)
     # arc long
     keep = m.xf; m.xf = hu.hand_mtx(1, True)
     pts = [(0, -.86 + 1.72 * i / 16) for i in range(17)]
@@ -719,10 +794,15 @@ def archer():
     m.loft(rg, 8, '#8f5f2c', 'woody', 'tool.L')
     m.cyl((0, -.06, .001), (0, .06, .001), .019, .019, 8, LEA, 'leather', w='tool.L')
     for s in (1, -1):
-        m.cyl((0, s * .84, .158), (0, s * .885, .172), .012, .007, 6, '#e8dfc8', 'matte', w='tool.L')
+        m.cyl((0, s * .84, .158), (0, s * .885, .172), .014, .008, 6, '#e8dfc8', 'weapon', w='tool.L')
+        m.part = 15; m.loft([((0, s * .10, .003), .020, .020, (0, s, 0)), ((0, s * .24, .012), .019, .019, (0, s, .1))], 8, LEA, 'leather', 'tool.L')
+        m.part = 16; m.loft([((0, s * .46, .044), .018, .019, (0, s, .25)), ((0, s * .60, .078), .018, .019, (0, s, .3)), ((0, s * .84, .158), .016, .016, (0, s, .33))], 8, STEEL, 'weapon', 'tool.L')
+        m.part = 17; m.loft([((0, s * .74, .125), .012, .030, (0, .2, -1)), ((0, s * .82, .040), .001, .003, (0, .2, -1))], 5, STEEL, 'weapon', 'tool.L', smooth=False); m.loft([((0, s * .60, .078), .012, .028, (0, .2, -1)), ((0, s * .67, .005), .001, .003, (0, .2, -1))], 5, STEEL, 'weapon', 'tool.L', smooth=False)
+        m.part = 18; m.loft([((0, s * .86, .165), .014, .014), ((0, s * .86, .10), .034, .034), ((0, s * .86, -.02), .036, .036), ((0, s * .86, -.10), .010, .010)], 8, BLUE, 'team', 'tool.L')
+        m.part = 0
         m.add([(-.002, s * .862, .166), (.002, s * .862, .166), (.002, 0, .165), (-.002, 0, .165), (0, s * .862, .164), (0, s * .862, .168), (0, 0, .167), (0, 0, .163)], [(0, 1, 2, 3), (4, 5, 6, 7)], '#efe6d0', 'cloth', ['tool.L', 'tool.L', 'string', 'string', 'tool.L', 'tool.L', 'string', 'string'])
     m.xf = hu.hand_mtx(-1, True)
-    m.cyl((0, -.76, 0), (0, .02, 0), .0045, .0045, 6, '#cdb47e', 'woody', w='tool.R'); m.loft([((0, -.75, 0), .010, .004, (0, -1, 0)), ((0, -.80, 0), .001, .001, (0, -1, 0))], 6, STEEL, 'steel', 'tool.R'); fletch(m, V((0, -.03, 0)), V((0, 1, 0)), 'tool.R', '#e9e2d0')
+    m.cyl((0, -.76, 0), (0, .02, 0), .0045, .0045, 6, '#cdb47e', 'woody', w='tool.R'); m.loft([((0, -.75, 0), .010, .004, (0, -1, 0)), ((0, -.80, 0), .001, .001, (0, -1, 0))], 6, STEEL, 'weapon', 'tool.R'); fletch(m, V((0, -.03, 0)), V((0, 1, 0)), 'tool.R', '#e9e2d0')
     m.xf = keep
 
     def finish(P, draw=None, aim=(0, -1, .06)):
@@ -886,7 +966,7 @@ def knight():
     m.loft([((0, -.50, 1.11), .215, .345, (0, -.75, .65)), ((0, -.54, 1.16), .185, .335, (0, -.75, .65)), ((0, -.63, 1.29), .145, .265, (0, -.7, .7)), ((0, -.75, 1.44), .118, .208, (0, -.65, .75)), ((0, -.87, 1.59), .100, .162, (0, -.6, .8)), ((0, -.945, 1.70), .090, .135, (0, -.7, .7)), ((0, -.955, 1.71), .096, .141, (0, -.7, .7), GOLD)], 20, BLUE, 'herald', nk, (False, False))
     # chanfrein, bride, selle
     hd = (0, -.76, -.65)
-    m.grid(lambda u, v: V((math.sin((u - .5) * 2.3) * (.088 - .03 * v), -.985 - .275 * v - .0 + .055 * (1 - math.cos((u - .5) * 2.3)) - .035, 1.845 - .285 * v - .045 * (1 - math.cos((u - .5) * 2.3)))), 8, 8, STEEL, 'steel', 'hhead')
+    m.grid(lambda u, v: V((math.sin((u - .5) * 2.3) * (.088 - .03 * v), -.985 - .275 * v - .0 + .055 * (1 - math.cos((u - .5) * 2.3)) - .035, 1.845 - .285 * v - .045 * (1 - math.cos((u - .5) * 2.3)))), 8, 8, STEEL, 'armor', 'hhead')
     m.cyl((0, -1.05, 1.80), (0, -1.10, 1.87), .012, .002, 8, GOLD, 'gold', w='hhead')
     for a, r in (((0, -1.215, 1.535), (.056, .073)), ((0, -1.0, 1.73), (.086, .122))):
         m.loft([(V(a) - V(hd) * .010, *r, hd), (V(a) + V(hd) * .010, *r, hd)], 14, LEA_D, 'leather', 'hhead', (False, False))
@@ -907,17 +987,17 @@ def knight():
     for s in (1, -1):
         n = 'L' if s > 0 else 'R'
         b.arm(s, [(-.04, .074), (.08, .075), (.3, .066), (.5, .058), (.7, .052), (.82, .046)], '#8b939a', 'mail')
-        b.arm(s, [(.12, .070), (.14, .075), (.40, .065), (.42, .058)], STEEL, 'steel'); b.arm(s, [(.60, .056), (.62, .062), (.94, .046), (.99, .052), (1.0, .036)], STEEL, 'steel')
-        m.sphere(side(SH, s) + V((s * .014, 0, .008)), (.095, .100, .080), STEEL, 'steel', 14, 8, lambda p, n: V((p.x, p.y, max(p.z, -.022))), b.w('uparm.' + n))
-        el = side(SH + AD * L_UP, s); m.sphere(el, (.062, .066, .062), STEEL, 'steel', 12, 8, w=b.w({'uparm.' + n: .5, 'fore.' + n: .5}))
-        b.fist(s, STEEL, 'steel')
-        b.leg(s, [(.95, .095), (.8, .092), (.62, .077), (.5, .066), (.4, .068), (.3, .064), (.18, .05), (.08, .045)], STEEL, 'steel')
-        m.sphere((s * .1, -.03, .5), (.066, .060, .070), STEEL, 'steel', 12, 8, w=b.w({'thigh.' + n: .5, 'shin.' + n: .5}))
-        b.boot(s, STEEL_D, .035, 'steel', cuff=0)
+        b.arm(s, [(.12, .070), (.14, .075), (.40, .065), (.42, .058)], STEEL, 'armor'); b.arm(s, [(.60, .056), (.62, .062), (.94, .046), (.99, .052), (1.0, .036)], STEEL, 'armor')
+        m.sphere(side(SH, s) + V((s * .014, 0, .008)), (.095, .100, .080), STEEL, 'armor', 14, 8, lambda p, n: V((p.x, p.y, max(p.z, -.022))), b.w('uparm.' + n))
+        el = side(SH + AD * L_UP, s); m.sphere(el, (.062, .066, .062), STEEL, 'armor', 12, 8, w=b.w({'uparm.' + n: .5, 'fore.' + n: .5}))
+        b.fist(s, STEEL, 'armor')
+        b.leg(s, [(.95, .095), (.8, .092), (.62, .077), (.5, .066), (.4, .068), (.3, .064), (.18, .05), (.08, .045)], STEEL, 'armor')
+        m.sphere((s * .1, -.03, .5), (.066, .060, .070), STEEL, 'armor', 12, 8, w=b.w({'thigh.' + n: .5, 'shin.' + n: .5}))
+        b.boot(s, STEEL_D, .035, 'armor', cuff=0)
         m.tube([(s * .105, .07, .10), (s * .105, .12, .11), (s * .105, .15, .105)], .007, 5, GOLD, 'gold', b.w('foot.' + n)); m.sphere((s * .105, .165, .105), (.006, .022, .022), GOLD, 'gold', 8, 6, w=b.w('foot.' + n))
     # heaume, cimier et lambrequin
-    hw = b.w('head')
-    m.loft([((0, -.004, 1.545), .100, .112), ((0, -.006, 1.62), .112, .134), ((0, -.004, 1.70), .110, .130), ((0, 0, 1.775), .102, .120), ((0, 0, 1.812), .080, .095), ((0, 0, 1.822), .02, .02)], 24, STEEL, 'steel', hw, smooth=True)
+    hw = b.w('head'); m.part = 19
+    m.loft([((0, -.004, 1.545), .100, .112), ((0, -.006, 1.62), .112, .134), ((0, -.004, 1.70), .110, .130), ((0, 0, 1.775), .102, .120), ((0, 0, 1.812), .080, .095), ((0, 0, 1.822), .02, .02)], 24, STEEL, 'armor', hw, smooth=True)
     m.box((0, -.139, 1.70), (.120, .014, .010), '#0b0b0c', 'matte', w=hw)
     for s in (1, -1):
         m.box((s * .060, -.122, 1.70), (.060, .022, .010), '#050505', 'matte', R('Z', s * 24), w=hw)
@@ -927,14 +1007,22 @@ def knight():
             for j in range(2):
                 m.sphere((s * (.032 + i * .018), -.133 + i * .006, 1.60 + j * .022), .0045, '#0b0b0c', 'matte', 6, 4, w=hw)
     m.loft([((0, 0, 1.795), .098, .116), ((0, 0, 1.815), .106, .124), ((0, 0, 1.835), .092, .110)], 22, BLUE, 'team', hw, (False, True))
-    emblem(m, FRONT(0, .010, 1.94), .135, .022, hw)
     m.grid(lambda u, v: V(((u - .5) * (.17 + .08 * v) , .085 + .075 * v + .03 * math.sin(v * 5), 1.81 - .36 * v + .02 * math.cos(u * 12) * v)), 8, 8, BLUE, 'team', lambda p: b.w({'head': smooth(1.45, 1.62, p.z), 'chest': 1 - smooth(1.45, 1.62, p.z)}))
+    # tête nue sous une cale, avant le heaume
+    m.part = 20
+    b.head(SKIN, '#4a3020', .45); b.beard('#4a3020', .03)
+    m.loft([((0, .004, 1.690), .096, .117), ((0, .004, 1.75), .099, .120), ((0, .006, 1.80), .087, .106), ((0, .01, 1.85), .052, .068), ((0, .012, 1.885), .012, .015)], 22, STEEL, 'armor', hw)
+    m.loft([((0, .004, 1.688), .104, .125), ((0, .004, 1.716), .104, .125)], 22, STEEL_D, 'armor', hw, (False, False), smooth=False)
+    for s in (1, -1): m.tube([(s * .096, .0, 1.70), (s * .092, -.03, 1.62), (s * .050, -.075, 1.555), (0, -.085, 1.545)], .010, 6, STEEL_D, 'armor', hw)
+    m.part = 0
+    pauldrons(m, b, 1.12); plume(m, hw, 1.845, 1.2)
     # lance de cavalerie, écu
     m.xf = hu.hand_mtx(-1, True); tr = b.w('tool.R')
-    m.loft([((0, .62, 0), .022, .022, (0, -1, 0)), ((0, .10, 0), .024, .024, (0, -1, 0)), ((0, .06, 0), .016, .016, (0, -1, 0)), ((0, -.06, 0), .016, .016, (0, -1, 0)), ((0, -.09, 0), .075, .075, (0, -1, 0), GOLD), ((0, -.11, 0), .070, .070, (0, -1, 0), GOLD), ((0, -.24, 0), .026, .026, (0, -1, 0)), ((0, -2.0, 0), .013, .013, (0, -1, 0))], 10, '#e6dcc4', 'woody', tr)
+    m.loft([((0, .62, 0), .022, .022, (0, -1, 0)), ((0, .10, 0), .024, .024, (0, -1, 0)), ((0, .06, 0), .016, .016, (0, -1, 0)), ((0, -.06, 0), .016, .016, (0, -1, 0)), ((0, -.24, 0), .026, .026, (0, -1, 0)), ((0, -2.0, 0), .013, .013, (0, -1, 0))], 10, '#e6dcc4', 'woody', tr)
+    m.loft([((0, -.08, 0), .025, .025, (0, -1, 0)), ((0, -.09, 0), .085, .085, (0, -1, 0)), ((0, -.115, 0), .078, .078, (0, -1, 0)), ((0, -.17, 0), .030, .030, (0, -1, 0))], 12, STEEL, 'weapon', tr)
     for i in range(9):
         y0 = -.3 - i * .19; m.loft([((0, y0, 0), .0255 - i * .0013, .0255 - i * .0013, (0, -1, 0)), ((0, y0 - .09, 0), .0245 - i * .0013, .0245 - i * .0013, (0, -1, 0))], 10, BLUE, 'team', tr, (False, False))
-    m.loft([((0, -1.98, 0), .018, .018, (0, -1, 0)), ((0, -2.06, 0), .020, .010, (0, -1, 0)), ((0, -2.22, 0), .001, .001, (0, -1, 0))], 8, STEEL, 'steel', tr)
+    spearhead(m, -2.05, tr, 1.1); tassel(m, -1.98, tr, 1.1)
     m.grid(lambda u, v: V((.018 + u * .42, -1.88 + v * .22 * (1 - .8 * u) + .05 * u, .02 * math.sin(u * 8))), 8, 2, BLUE, 'team', tr)
     m.xf = M.Identity(4)
     heater(m, hu, 1, b.w('tool.L'))
@@ -991,6 +1079,90 @@ def knight():
         P['move'] = T(V((-1.25 * f, .1 * f, -.55 * f ** 1.6 + .22 * math.sin(math.pi * f)))) @ M.Identity(4)
         out.update(hu.pose(P)); return out
     rig.clips = [('idle', True, cyc(24, idle)), ('run', True, cyc(20, gallop)), ('attack', True, cyc(28, att)), ('die', False, once(24, die))]
+    return m, rig
+
+
+# ------------------------------------------------------------ moine
+def w_robe(p):
+    """Bure jusqu'aux chevilles : suit les cuisses, puis les tibias, sans se fendre entre les jambes."""
+    x, y, z = p
+    k = (1 - smooth(.74, 1.0, z)) * .97; l = smooth(-.16, .16, x); d = (1 - smooth(.30, .62, z)) * .75
+    w = {'hips': 1 - k, 'thigh.L': k * l * (1 - d), 'thigh.R': k * (1 - l) * (1 - d), 'shin.L': k * l * d, 'shin.R': k * (1 - l) * d}
+    return top3(w)
+
+
+def monk():
+    rig = Rig('monk'); hu = Human(rig); m = MB(16); b = Body(m, hu)
+    BU, BU_D, CREAM = '#6b4a30', '#4c3421', '#e6dcc2'
+    b.head(SKIN, '#6a4a2c', .15)
+    b.torso(BU, 'cloth', 1.14)
+    # robe à plis profonds, ourlet usé
+    seg, nv = 40, 12; vs, cs = [], []
+    for j in range(nv + 1):
+        t = j / nv; z = 1.03 - .95 * t
+        for i in range(seg):
+            a = 2 * math.pi * i / seg; r = .166 + .118 * t ** .75 + .020 * t * math.cos(a * 10) + .008 * t * math.cos(a * 17 + 2)
+            vs.append(V((r * math.cos(a), r * .86 * math.sin(a) + .005, z + .012 * t * math.cos(a * 10 + 1)))); cs.append(mul(BU, 1 - .20 * t * (math.cos(a * 10) < -.2) - .16 * smooth(.88, 1, t)))
+    m.add(vs, [(j * seg + i, j * seg + (i + 1) % seg, (j + 1) * seg + (i + 1) % seg, (j + 1) * seg + i) for j in range(nv) for i in range(seg)], cs, 'cloth', w_robe)
+    # scapulaire aux couleurs du camp, galon doré
+    for f in (-1, 1):
+        zt = 1.40
+        q = lambda u, v, o=0, f=f: V(((u - .5) * (.20 + .05 * v), f * ((.128 if v < .3 else .128 + .125 * ((v - .3) / .7) ** .8) + .012 + o) + (.01 if f > 0 else 0), zt - 1.17 * v))
+        ww = lambda p: w_torso(p) if p.z > 1.04 else w_robe(p)
+        m.grid(q, 8, 18, BLUE, 'team', ww)
+        for e in (0, 1): m.tube([q(e, v / 14, .003) for v in range(15)], .008, 5, GOLD, 'gold', ww)
+        m.tube([q(u / 6, 1, .003) for u in range(7)], .008, 5, GOLD, 'gold', ww)
+    emblem(m, FRONT(0, -.262, .52), .085, .006, w_robe)
+    # capuchon rabattu et pèlerine
+    m.loft([((0, .01, 1.30), .238, .168), ((0, .01, 1.37), .226, .158), ((0, .012, 1.43), .182, .132), ((0, .014, 1.475), .122, .108), ((0, .016, 1.515), .104, .106), ((0, .014, 1.50), .080, .085)], 24, BU_D, 'cloth', w_torso, (False, False))
+    m.loft([((0, .085, 1.475), .100, .055, (0, .5, 1)), ((0, .130, 1.455), .125, .070, (0, .9, .5)), ((0, .165, 1.40), .100, .060, (0, .6, -.8)), ((0, .175, 1.31), .045, .035, (0, .1, -1)), ((0, .172, 1.24), .006, .006, (0, 0, -1))], 14, BU_D, 'cloth', 'chest')
+    # tonsure : couronne de cheveux
+    c = V((0, .004, 1.692)); n = 34; ring = []
+    rn = random.Random(9)
+    for i in range(n):
+        a = 2 * math.pi * i / n; ca, sa = math.cos(a), math.sin(a); front = max(0, -sa)
+        z0 = .020 + .030 * front - .055 * max(0, sa); d = V((ca * .083, sa * .104, z0))
+        m.loft([(c + d * .97, .012, .008, (0, 0, 1)), (c + d + V((ca * .010, sa * .010, .026)), .013, .012, (0, 0, 1)), (c + V((ca * .076, sa * .094, z0 + .056 - .012 * front)), .005, .005, (0, 0, 1))], 5, mul('#6a4a2c', rn.uniform(.8, 1.25)), 'hair', 'head')
+    m.part = 7; b.beard('#8a7a66', .06); m.part = 0
+    # manches amples, corde à nœuds, sandales
+    for s in (1, -1):
+        b.arm(s, [(-.03, .070), (.08, .070), (.3, .064), (.5, .064), (.68, .074), (.86, .092), (.90, .094), (.89, .074), (.80, .05)], BU, 'cloth')
+        b.arm(s, [(.74, .040), (.86, .036), (.96, .028), (1.02, .026)], CREAM, 'cloth'); b.fist(s)
+        b.leg(s, [(.60, .055), (.4, .052), (.25, .046), (.12, .038), (.06, .036)], SKIN2, 'skin'); b.boot(s, LEA, .0, cuff=0)
+    b.belt(1.035, .176, CREAM, .030)
+    for x, l in ((.115, .52), (.145, .40)):
+        pts = [(x, -.135, 1.03), (x + .005, -.170, .90), (x + .008, -.205, .74), (x + .01, -.225, 1.03 - l)]
+        m.tube(pts, .010, 6, CREAM, 'cloth', w_robe)
+        for z in (.45, .7, 1.0): q = V(pts[0]).lerp(V(pts[3]), z) + V((0, -.022, 0)); m.sphere(q, .017, CREAM, 'cloth', 8, 6, w=w_robe)
+    # livre d'heures, croix pectorale
+    m.box((-.205, -.02, .93), (.05, .13, .17), '#5a1f1a', 'leather', R('Y', -8), .008, w='hips'); m.box((-.205, -.02, .93), (.036, .136, .155), CREAM, 'cloth', R('Y', -8), w='hips'); m.box((-.233, -.02, .935), (.006, .05, .06), GOLD, 'gold', R('Y', -8), w='hips')
+    m.tube([(.09, -.06, 1.47), (.06, -.140, 1.36), (0, -.158, 1.24), (-.06, -.140, 1.36), (-.09, -.06, 1.47)], .005, 5, GOLD, 'gold', 'chest')
+    m.box((0, -.166, 1.185), (.018, .012, .115), GOLD, 'gold', bev=.003, w='chest'); m.box((0, -.166, 1.205), (.072, .012, .018), GOLD, 'gold', bev=.003, w='chest')
+    # bourdon surmonté d'une croix rayonnante
+    keep = m.xf; m.xf = hu.hand_mtx(-1, True); t = 'tool.R'
+    m.loft([((0, 1.05, 0), .012, .012, (0, -1, 0)), ((0, .9, 0), .017, .017, (0, -1, 0)), ((0, -.78, 0), .015, .015, (0, -1, 0))], 8, WOOD, 'woody', t)
+    m.loft([((0, -.74, 0), .020, .020, (0, -1, 0)), ((0, -.78, 0), .034, .034, (0, -1, 0)), ((0, -.82, 0), .020, .020, (0, -1, 0)), ((0, -.86, 0), .014, .014, (0, -1, 0))], 10, GOLD, 'gold', t)
+    m.box((0, -1.01, 0), (.036, .34, .024), GOLD, 'gold', bev=.006, w=t); m.box((0, -1.05, 0), (.22, .036, .024), GOLD, 'gold', bev=.006, w=t)
+    m.tube([(.075 * math.cos(a), -1.05 + .075 * math.sin(a), 0) for a in [i * math.pi / 9 for i in range(19)]], .009, 6, GOLD, 'gold', t)
+    m.sphere((0, -1.05, 0), (.026, .026, .022), '#8fd0ff', 'glow', 10, 7, w=t)
+    for i in range(4): a = math.pi / 4 + i * math.pi / 2; m.cyl((.03 * math.cos(a), -1.05 + .03 * math.sin(a), 0), (.10 * math.cos(a), -1.05 + .10 * math.sin(a), 0), .006, .002, 5, GOLD, 'gold', w=t)
+    m.xf = keep
+
+    def idle(t):
+        P = breathe(t); P['handR'] = ((-.30, -.20, 1.12), (-.7, .6, -.4)); P['toolR'] = ((-.02, -.03, 1), 'z', (0, 1, 0)); P['handL'] = ((.10, -.235, 1.10), (.8, .3, -.5)); P['head'] = (6 + 2 * math.sin(6.283 * t), 0, 5 * math.sin(6.283 * t)); return hu.pose(P)
+
+    def walk(t):
+        P = run_params(t, stride=1.35, st=.56, lean=4, bounce=.012, swing=18)
+        for n in 'LR':
+            x, y, z = P['foot' + n]; P['foot' + n] = (x, y, .085 + (z - .085) * .42); q = P['footr' + n]; P['footr' + n] = (q[0] * .55, 0, q[2])
+        P['hip'] = (0, -.01, P['hip'][2] * .55); by = P['hip'][2]; a = math.cos(6.283 * t)
+        P['handR'] = ((-.29, -.26 - .05 * a, 1.12 + by), (-.7, .6, -.4)); P['toolR'] = ((-.02, -.10 - .10 * a, 1), 'z', (0, 1, 0)); P['armL'] = ((-6 + 16 * a, 8, 0), 34); return hu.pose(P)
+
+    def cast(t):
+        """Bénédiction : la main ouverte se lève, le bourdon est brandi."""
+        w = math.sin(6.283 * t); P = {'hip': (0, 0, -.03 + .006 * w), 'spine': (-3, 0, 0), 'chest': (-5 + 1.5 * w, 0, 0), 'head': (-8 + 3 * w, 0, 0), 'footL': (.13, -.14, .085), 'footR': (-.13, .10, .085), 'footrL': (0, 0, 12), 'footrR': (0, 0, -26)}
+        P['handR'] = ((-.30, -.24, 1.40 + .035 * w), (-.8, .5, -.4)); P['toolR'] = ((-.10, -.22 + .05 * w, 1), 'z', (0, 1, 0)); P['handL'] = ((.20 + .03 * math.cos(6.283 * t), -.50, 1.50 + .04 * w), (.8, .5, -.4)); P['wristL'] = (-42, 0, 0); return hu.pose(P)
+    rig.clips = [('idle', True, cyc(24, idle)), ('run', True, cyc(20, walk)), ('cast', True, cyc(24, cast)), ('die', False, once(20, lambda t: hu.pose(die_params(t))))]
     return m, rig
 
 
@@ -1103,4 +1275,4 @@ def catapult():
     return m, rig
 
 
-ALL = {'worker': worker, 'soldier': soldier, 'archer': archer, 'knight': knight, 'catapult': catapult}
+ALL = {'worker': worker, 'soldier': soldier, 'archer': archer, 'knight': knight, 'catapult': catapult, 'monk': monk}

@@ -28,7 +28,6 @@ export const DEF = {
     cost: [50, 0],
     time: 9,
     r: 7,
-    key: 'P',
     desc: 'Récolte l’or et le bois, construit les bâtiments.',
   },
   soldier: {
@@ -44,7 +43,6 @@ export const DEF = {
     cost: [70, 10],
     time: 12,
     r: 8,
-    key: 'L',
     bonus: 'knight',
     desc: 'Fantassin armé d’une lance, robuste et bon marché.',
   },
@@ -61,7 +59,6 @@ export const DEF = {
     cost: [55, 35],
     time: 13,
     r: 7,
-    key: 'A',
     proj: 'arrow',
     bonus: 'soldier',
     desc: 'Tire à distance. Fragile au contact.',
@@ -79,7 +76,6 @@ export const DEF = {
     cost: [130, 40],
     time: 18,
     r: 10,
-    key: 'C',
     req: 'forge',
     bonus: 'archer',
     desc: 'Cavalerie lourde et rapide.',
@@ -97,11 +93,26 @@ export const DEF = {
     cost: [160, 120],
     time: 24,
     r: 11,
-    key: 'K',
     proj: 'stone',
     splash: 1.1,
     bonusB: 1.6,
     desc: 'Dégâts de zone, redoutable contre les bâtiments.',
+  },
+  monk: {
+    name: 'Moine',
+    hp: 45,
+    spd: 50,
+    atk: 0,
+    rng: 4,
+    cd: 1,
+    heal: 4,
+    arm: 0,
+    sight: 7,
+    sup: 2,
+    cost: [150, 0],
+    time: 20,
+    r: 7,
+    desc: 'Soigne les unités alliées blessées. Ne combat pas.',
   },
   hall: {
     name: 'Hôtel de ville',
@@ -115,7 +126,6 @@ export const DEF = {
     supply: 5,
     drop: 1,
     train: ['worker'],
-    key: 'H',
     desc: 'Forme les paysans. Dépôt d’or et de bois.',
   },
   farm: {
@@ -128,7 +138,6 @@ export const DEF = {
     time: 18,
     sight: 3,
     supply: 5,
-    key: 'F',
     desc: '+5 de ravitaillement.',
   },
   barracks: {
@@ -141,7 +150,6 @@ export const DEF = {
     time: 32,
     sight: 4,
     train: ['soldier', 'archer', 'knight'],
-    key: 'C',
     desc: 'Forme lanciers, archers et cavaliers.',
   },
   depot: {
@@ -155,7 +163,6 @@ export const DEF = {
     sight: 4,
     drop: 1,
     up: ['upPick', 'upAxe'],
-    key: 'D',
     desc: 'Dépôt d’or et de bois. Recherche les pioches et les haches.',
   },
   tower: {
@@ -171,7 +178,6 @@ export const DEF = {
     rng: 6,
     cd: 1.3,
     proj: 'arrow',
-    key: 'T',
     desc: 'Défense automatique à distance.',
   },
   forge: {
@@ -185,7 +191,6 @@ export const DEF = {
     sight: 4,
     req: 'barracks',
     up: ['upAtk', 'upArm'],
-    key: 'G',
     desc: 'Débloque le cavalier et les améliorations d’attaque et d’armure.',
   },
   workshop: {
@@ -199,33 +204,60 @@ export const DEF = {
     sight: 4,
     req: 'forge',
     train: ['catapult'],
-    key: 'E',
     desc: 'Construit les catapultes.',
+  },
+  church: {
+    name: 'Église',
+    B: 1,
+    w: 4,
+    h: 4,
+    hp: 1000,
+    cost: [200, 160],
+    time: 42,
+    sight: 5,
+    train: ['monk'],
+    up: ['upConv'],
+    desc: 'Forme les moines, qui soignent vos unités. Recherche la conversion.',
+  },
+  academy: {
+    name: 'Académie',
+    B: 1,
+    w: 3,
+    h: 3,
+    hp: 750,
+    cost: [220, 180],
+    time: 40,
+    sight: 5,
+    up: ['upHp', 'upFire', 'upArch'],
+    desc: 'Trois recherches uniques : Vigueur, Traits enflammés et Architecture.',
   },
   mine: { name: 'Mine d’or', B: 1, w: 3, h: 3, hp: 1, sight: 0 },
 };
 export const UPG = {
   upAtk: {
-    name: 'Lames trempées',
+    name: 'Armes',
     cost: [150, 100],
     time: 35,
-    key: 'L',
-    max: 10,
-    desc: '+1 d’attaque par niveau pour toutes vos unités.',
+    max: 5,
+    grow: 1.35,
+    desc: '+2 d’attaque par niveau pour toutes vos unités combattantes.',
   },
   upArm: {
-    name: 'Cottes de mailles',
+    name: 'Boucliers et armures',
     cost: [150, 120],
     time: 35,
-    key: 'M',
-    max: 10,
-    desc: '+1 d’armure par niveau pour toutes vos unités.',
+    max: 5,
+    grow: 1.35,
+    desc: '+2 d’armure par niveau pour toutes vos unités.',
   },
+  upConv: { name: 'Conversion', cost: [1000, 0], time: 60, max: 1, desc: 'Vos moines peuvent convertir une unité ennemie : 4 secondes à moins de 6 m, puis 2 minutes de repos.' },
+  upHp: { name: 'Vigueur', cost: [350, 200], time: 50, max: 1, desc: '+10 % de vie pour toutes vos unités.' },
+  upFire: { name: 'Traits enflammés', cost: [400, 300], time: 55, max: 1, desc: '+20 % d’attaque pour les archers, les tours et les catapultes.' },
+  upArch: { name: 'Architecture', cost: [300, 400], time: 50, max: 1, desc: '+20 % de vie pour tous vos bâtiments.' },
   upPick: {
     name: 'Pioches',
     cost: [100, 50],
     time: 30,
-    key: 'P',
     max: 10,
     desc: '+10 % d’or transporté par voyage, par niveau (cumulatif).',
   },
@@ -233,14 +265,17 @@ export const UPG = {
     name: 'Haches',
     cost: [80, 90],
     time: 30,
-    key: 'H',
     max: 10,
     desc: '+10 % de bois transporté par voyage, par niveau (cumulatif).',
   },
 };
 /** Population permise sans aucun bâtiment ; l'hôtel de ville et les fermes s'y ajoutent. */
 export const BASE_SUPPLY = 5;
-export const BUILDABLE = ['hall', 'farm', 'barracks', 'depot', 'tower', 'forge', 'workshop'];
+export const BUILDABLE = ['hall', 'farm', 'barracks', 'depot', 'tower', 'forge', 'workshop', 'church', 'academy'];
+/** Niveaux de la Forge : aspect des lanciers, archers et cavaliers, de l'équipement de départ au niveau 5. */
+export const TIERS = ['toile', 'cuir', 'fer', 'or', 'obsidienne', 'obsidienne à cimier'];
+/** Conversion par un moine : distances en pixels de simulation (une case de 32 px mesure 2 m), durées en secondes. */
+export const CONV = { near: 6 * 16, far: 12 * 16, time: 4, rest: 120 };
 export const B_ARM = { tower: 80 };
 export const BARM = 60;
 export const DIFF = {

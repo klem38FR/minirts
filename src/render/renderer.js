@@ -1,7 +1,7 @@
 // Moteur de rendu : instanciation, squelettes cuits, niveaux de détail, ombres, particules.
 import { MW, MH, NT, TS, DEF, TREE, WATER, GRASS } from '../config.js';
 import { G, terrain, bmap, stump, vis, expl, tIdx, ME, own, foe } from '../sim/state.js';
-import { seeEnt, seenBy } from '../sim/core.js';
+import { seeEnt, seenBy, lvl } from '../sim/core.js';
 import { pendingBuilds } from '../sim/commands.js';
 import { program, M4, norm, cross } from './gl.js';
 import * as SH from './shaders.js';
@@ -12,12 +12,22 @@ const FL = 16, MAXI = 9000;
 const SUN = norm([-0.6, 0.78, 0.44]);
 const HAZE = [0.6, 0.69, 0.76];
 const TREES = ['oak', 'beech', 'pine', 'birch'];
-export const BH = { hall: 14, farm: 4.2, barracks: 7, depot: 4.6, tower: 10.8, forge: 6.6, workshop: 6, mine: 3.9 };
+export const BH = { hall: 14, farm: 4.2, barracks: 7, depot: 4.6, tower: 10.8, forge: 6.6, workshop: 6, church: 12.1, academy: 8.4, mine: 3.9 };
 // Distance parcourue par cycle d'animation (m) : les pieds ne glissent pas.
-const STRIDE = { worker: 1.9, soldier: 1.9, archer: 1.9, knight: 3.0, catapult: 2.262 };
-const ATK = { worker: 1.1, soldier: 1, archer: 1.3, knight: 1.1, catapult: 4 };
+const STRIDE = { worker: 1.9, soldier: 1.9, archer: 1.9, knight: 3.0, catapult: 2.262, monk: 1.35 };
 const h1 = (n) => { let t = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d); t = Math.imul(t ^ (t >>> 12), 0x297a2d39); return ((t ^ (t >>> 15)) >>> 0) / 4294967296; };
 const emblem = (team) => (team === 1 ? 1 << 9 : 1 << 8);
+// Équipement de la Forge : parties du modèle découvertes à chaque niveau (voir blender/chars.py) et teinte passée au nuanceur.
+const GEAR = { soldier: 1, archer: 1, knight: 1 };
+export function gearOf(kind, arm, wep) {
+  if (!GEAR[kind]) return [0, 0];
+  let m = 0;
+  for (let t = 1; t <= 5; t++) if (arm >= t) m |= 1 << (9 + t);
+  for (const [b, t] of [[15, 1], [16, 2], [17, 4], [18, 5]]) if (wep >= t) m |= 1 << b;
+  if (kind === 'knight') m |= 1 << (arm >= 2 ? 19 : 20);
+  return [m, 10 * (arm + 8 * wep)];
+}
+const gear = (kind, team) => gearOf(kind, lvl(team, 'upArm'), lvl(team, 'upAtk'));
 
 export function createRenderer(canvas, pack) {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', stencil: true });
@@ -180,6 +190,9 @@ export function createRenderer(canvas, pack) {
     else if (t === 'collapse') { for (let i = 0; i < e.w * 14; i++) dust(x + rnd(e.w * 0.8), z + rnd(e.w * 0.8), 1, 1.4); for (let i = 0; i < 24; i++) spawn(1, x + rnd(e.w * 0.7), y + 1, z + rnd(e.w * 0.7), rnd(1), 1.5 + Math.random() * 2, rnd(1), 0.9, 0.5, 0.1, 1, 0.45, 0.12, 0.8); }
     else if (t === 'fire') { const s = e.w * 0.7, a = x + rnd(s), b = z + rnd(s), h = y + BH[e.kind] * (0.35 + Math.random() * 0.25); spawn(1, a, h, b, rnd(0.2), 1.3, rnd(0.2), 0.8, 0.45, 0.08, 1, 0.42, 0.1, 0.85); spawn(0, a, h + 0.5, b, 0.4 + rnd(0.2), 1.1, rnd(0.2), 2.6, 0.4, 1.5, 0.12, 0.11, 0.1, 0.5); }
     else if (t === 'smoke') { const c = { forge: [1.95, 6.4, -1.8], hall: [2.7, 7.4, -1.9], barracks: [1.9, 6.7, -1.95] }[e.kind]; if (c) spawn(0, x + c[0] + rnd(0.15), y + c[1], z + c[2] + rnd(0.15), 0.35, 0.9, rnd(0.12), 4, 0.22, 1.25, 0.55, 0.53, 0.5, 0.34); }
+    else if (t === 'heal') for (let i = 0; i < 5; i++) spawn(1, x + rnd(0.45), y + 0.3 + Math.random(), z + rnd(0.45), rnd(0.12), 0.9 + Math.random() * 0.5, rnd(0.12), 0.9, 0.10, 0.03, 1, 0.80, 0.30, 0.9);
+    else if (t === 'conv') for (let i = 0; i < 6; i++) { const a = Math.random() * 6.28; spawn(1, x + Math.cos(a) * 0.9, y + 0.2 + Math.random() * 1.4, z + Math.sin(a) * 0.9, -Math.cos(a) * 0.9, 0.5, -Math.sin(a) * 0.9, 0.9, 0.13, 0.04, 0.62, 0.30, 1, 0.9); }
+    else if (t === 'defect') for (let i = 0; i < 34; i++) { const a = Math.random() * 6.28, v = 1 + Math.random() * 1.8; spawn(1, x, y + 1, z, Math.cos(a) * v, 1 + Math.random() * 2, Math.sin(a) * v, 1.1, 0.16, 0.04, i % 2 ? 1 : 0.75, i % 2 ? 0.86 : 0.5, i % 2 ? 0.45 : 1, 1, 2); }
     else if (t === 'chips') for (let i = 0; i < 6; i++) spawn(2, x, y + 0.9, z, rnd(1.6), 1.2 + Math.random() * 1.4, rnd(1.6), 0.6, 0.035, 0.03, 0.78, 0.58, 0.34, 1, 9);
   }
   // ---- état d'animation par entité ----
@@ -188,14 +201,16 @@ export function createRenderer(canvas, pack) {
     const r = h1(e.id * 31 + 7); let m = emblem(e.team);
     if (e.kind === 'worker') m |= r < 0.5 ? 1 << 5 : r < 0.75 ? 1 << 6 : 0;
     if (e.kind === 'soldier') m |= r < 0.6 ? 1 << 5 : 1 << 6;
-    if (e.kind === 'archer') m |= r < 0.55 ? 1 << 5 : 1 << 6;
+    if (e.kind === 'archer') m |= r < 0.55 || lvl(e.team, 'upArm') >= 2 ? 1 << 5 : 1 << 6; // le chapeau à plume laisse place au casque
     if (h1(e.id * 17 + 5) < 0.55) m |= 1 << 7;
     return m;
   };
   const angd = (a, b) => { let d = (b - a) % 6.28319; if (d > 3.14159) d -= 6.28319; if (d < -3.14159) d += 6.28319; return d; };
   function unitPose(e, dt, al) {
     let a = A.get(e.id);
-    if (!a) A.set(e.id, (a = { yaw: Math.PI / 2 - e.dir, clip: 'idle', t: h1(e.id) * 3, prev: 0, bl: 0, mask: variant(e), seen: 0, mv: 0, pw: 0 }));
+    if (!a) A.set(e.id, (a = { yaw: Math.PI / 2 - e.dir, clip: 'idle', t: h1(e.id) * 3, prev: 0, bl: 0, mask: 0, tier: 0, gk: -1, seen: 0, mv: 0, pw: 0 }));
+    const gk = e.team * 64 + lvl(e.team, 'upArm') * 8 + lvl(e.team, 'upAtk');
+    if (a.gk !== gk) { a.gk = gk; const g = gear(e.kind, e.team); a.mask = variant(e) | g[0]; a.tier = g[1]; }
     a.seen = st.frame;
     a.yaw += angd(a.yaw, Math.PI / 2 - e.dir) * (1 - Math.exp(-dt * 11));
     const rig = meta.rigs[e.kind], d = DEF[e.kind];
@@ -204,7 +219,7 @@ export function createRenderer(canvas, pack) {
     let c = 'idle';
     if (fight) c = 'attack';
     else if (a.mv > 0) c = e.carry ? 'carry' : 'run';
-    else if (e.working) c = e.order.t === 'build' ? 'hammer' : 'chop';
+    else if (e.working) c = e.kind === 'monk' ? 'cast' : e.order.t === 'build' ? 'hammer' : 'chop';
     if (!rig.clips[c]) c = c === 'carry' ? 'run' : 'idle';
     const C = rig.clips[c];
     if (c !== a.clip) { a.prev = a.row || C.f; a.bl = 1; a.clip = c; a.t = c === 'chop' || c === 'hammer' ? h1(e.id) : a.t; }
@@ -212,12 +227,11 @@ export function createRenderer(canvas, pack) {
     let ph;
     if (c === 'attack') ph = Math.min(0.999, Math.max(0, since / Math.max(d.cd, 0.01)));
     else if (c === 'run' || c === 'carry') { ph = ((e.dist - (1 - al) * Math.hypot(e.x - e.px, e.y - e.py)) / 16 / STRIDE[e.kind] + h1(e.id)) % 1; }
-    else { a.t += (dt * (G.paused ? 0 : 1)) / (c === 'idle' ? 3.6 : 1.15); const o = a.pw; ph = a.t % 1; if (c === 'chop' && o < 0.56 && ph >= 0.56) { fx('chips', e.x + Math.cos(e.dir) * 9, e.y + Math.sin(e.dir) * 9); onBeat('chop', e); } if (c === 'hammer' && o < 0.55 && ph >= 0.55) onBeat('hammer', e); a.pw = ph; }
+    else { a.t += (dt * (G.paused ? 0 : 1)) / (c === 'idle' ? 3.6 : c === 'cast' ? 1.9 : 1.15); const o = a.pw; ph = a.t % 1; if (c === 'chop' && o < 0.56 && ph >= 0.56) { fx('chips', e.x + Math.cos(e.dir) * 9, e.y + Math.sin(e.dir) * 9); } a.pw = ph; }
     const f = Math.max(0, ph) * C.n, i = f | 0;
     a.row = C.f + (i % C.n);
     a.r1 = C.f + ((i + 1) % C.n);
     a.fr = f - i;
-    if (c === 'run' || c === 'carry') { const s = (ph * 2) | 0; if (s !== a.step) { a.step = s; onBeat(e.kind === 'knight' ? 'hoof' : e.kind === 'catapult' ? 'roll' : 'step', e); } }
     let m = a.mask;
     if (e.kind === 'worker') { if (c === 'chop' || (c === 'attack')) m |= 1 << 1; if (c === 'hammer') m |= 1 << 2; if (e.carry) m |= e.carry.t === 'g' ? 1 << 4 : 1 << 3; }
     if (e.kind === 'catapult' && (c !== 'attack' || ph > 0.8)) m |= 1 << 1;
@@ -280,8 +294,8 @@ export function createRenderer(canvas, pack) {
       const x = (e.px + (e.x - e.px) * al) / 16, z = (e.py + (e.y - e.py) * al) / 16, y = groundH(x, z);
       if (!inV(x, y + 1, z, 2.6)) { continue; }
       const a = shadowPass ? A.get(e.id) || unitPose(e, 0, al) : unitPose(e, dt, al), p = ppmAt(x, y + 1, z);
-      const l = (p > 95 * lodK ? 0 : p > 24 * lodK ? 1 : 2) + up;
-      push(e.kind, l, true, x, y, z, a.yaw, 1.04 + h1(e.id * 3) * 0.06, e.team, a.m, h1(e.id * 11), a.row, a.r1, a.fr, e.flash * 8, a.prev, a.bl, 1e4, 1);
+      const l = (p > 95 * lodK ? 0 : p > 15 * lodK ? 1 : 2) + up;
+      push(e.kind, l, true, x, y, z, a.yaw, 1.04 + h1(e.id * 3) * 0.06, e.team, a.m, h1(e.id * 11), a.row, a.r1, a.fr, Math.min(9, e.flash * 8) + a.tier, a.prev, a.bl, 1e4, 1);
     }
     for (const d of G.decals) {
       const x = d.x / 16, z = d.y / 16, y = groundH(x, z);
@@ -289,14 +303,16 @@ export function createRenderer(canvas, pack) {
       if (d.k === 'rubble') { push('rubble', up, false, x, y - Math.max(0, 1 - d.t / 5) * 0.8, z, h1(d.id) * 6, d.w / 3, d.team, 0, h1(d.id), 0, 0, 0, 0, 0, 0, 1e4, 1); continue; }
       if (d.team !== ME && !vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)]) continue;
       const C = meta.rigs[d.kind].clips.die, f = Math.min(C.n - 1.001, ((G.time - d.at) / 0.95) * C.n), r = C.f + (f | 0);
-      push(d.kind, ppmAt(x, y, z) > 95 * lodK ? 0 : 1, true, x, y - Math.max(0, 1 - d.t / 3) * 0.5, z, Math.PI / 2 - d.dir, 1.06, d.team, variant({ id: d.id, kind: d.kind, team: d.team }), h1(d.id * 11), r, r + 1, f % 1, 0, 0, 0, 1e4, 1);
+      const g = gear(d.kind, d.team);
+      push(d.kind, ppmAt(x, y, z) > 95 * lodK ? 0 : 1, true, x, y - Math.max(0, 1 - d.t / 3) * 0.5, z, Math.PI / 2 - d.dir, 1.06, d.team, variant({ id: d.id, kind: d.kind, team: d.team }) | g[0], h1(d.id * 11), r, r + 1, f % 1, g[1], 0, 0, 1e4, 1);
     }
     for (const p of G.proj) {
       const f = Math.min(1, (p.t + al / 30) / p.T), sx = p.sx / 16, sz = p.sy / 16, tx = p.tx / 16, tz = p.ty / 16, src = p.att, stone = p.k === 'stone';
       const h0 = src && src.isB ? 7 : stone ? 2.2 : 1.5, h1_ = p.tgt && p.tgt.isB ? 1.6 : 1.1, D = Math.hypot(tx - sx, tz - sz), arc = stone ? Math.min(6.5, D * 0.42) : Math.min(1.1, D * 0.06);
       const x = sx + (tx - sx) * f, z = sz + (tz - sz) * f, y = groundH(x, z) + h0 + (h1_ - h0) * f + Math.sin(f * Math.PI) * arc;
       const pitch = -Math.atan2(h1_ - h0 + Math.cos(f * Math.PI) * Math.PI * arc, D), yaw = Math.atan2(tx - sx, tz - sz);
-      push(stone ? 'boulder' : 'arrow', 0, false, x, y, z, yaw, stone ? 1.2 : 1.15, 2, 0, 0, stone ? f * 9 : pitch, 0, 0, 0, 0, 0, 1e4, 1);
+      if (p.fire && !shadowPass) { if (Math.random() < 0.7 && !G.paused) spawn(1, x, y, z, rnd(0.2), 0.4, rnd(0.2), 0.45, stone ? 0.42 : 0.17, 0.04, 1, 0.45, 0.1, 0.8); if (stone && Math.random() < 0.4) spawn(0, x, y, z, 0.2, 0.5, rnd(0.2), 1.1, 0.25, 0.7, 0.14, 0.13, 0.12, 0.4); }
+      push(stone ? 'boulder' : p.fire ? 'fireArrow' : 'arrow', 0, false, x, y, z, yaw, stone ? 1.2 : 1.15, 2, 0, 0, stone ? f * 9 : pitch, 0, 0, 0, 0, 0, 1e4, 1);
     }
     if (shadowPass) return;
     for (const p of props) if ((expl[p.i] || G.reveal) && terrain[p.i] !== WATER && !bmap[p.i] && inV(p.x, p.y + 0.4, p.z, 1)) push(p.m, ppmAt(p.x, p.y, p.z) > 40 ? 0 : 1, false, p.x, p.y - 0.03, p.z, p.yaw, p.s, 2, 0, p.s, 0, 0, 0, 0, 0, 0, 1e4, 1);
@@ -331,7 +347,7 @@ export function createRenderer(canvas, pack) {
     return dd.length / FL;
   }
 
-  let lodK = 1, onBeat = () => {};
+  let lodK = 1;
   const Q = { grass: true, shadow: 2048 };
   let lastVis = -1;
   function fogUpdate(dt) {
@@ -443,14 +459,14 @@ export function createRenderer(canvas, pack) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb2); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t2, 0);
     const keep = { ...cam }, kf = fogOn, ks = shOn; fogOn = 0; shOn = 0;
     const c2 = document.createElement('canvas'); c2.width = c2.height = N; const g2 = c2.getContext('2d'), px = new Uint8Array(N * N * 4);
-    const VIEW = { worker: [1.5, 0.72], soldier: [1.52, 0.8], archer: [1.52, 0.78], knight: [1.75, 1.5], catapult: [0.9, 2.5] };
+    const VIEW = { worker: [1.5, 0.72], soldier: [1.52, 0.8], archer: [1.52, 0.78], knight: [1.75, 1.5], catapult: [0.9, 2.5], monk: [1.5, 0.95] };
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     for (const kind of Object.keys(DEF)) for (const team of kind === 'mine' ? [2] : [0, 1]) {
       const B = DEF[kind].B, h = B ? BH[kind] : 0, [cy, sz] = B ? [h * 0.46, Math.max(h * 1.04, DEF[kind].w * 2 * 1.28)] : VIEW[kind];
       const yaw = B ? -0.62 : 0.5, pit = B ? 0.5 : 0.1, D = sz / 2 / Math.tan(0.22), dir = [Math.sin(yaw) * Math.cos(pit), Math.sin(pit), Math.cos(yaw) * Math.cos(pit)];
       cam.eye = [dir[0] * D, cy + dir[1] * D, dir[2] * D]; cam.vp = M4.mul(M4.persp(0.44, 1, 0.2, D * 3 + 20), M4.look(cam.eye, dir, [0, 1, 0])); cam.ground = 0;
-      lists.clear(); const mk = emblem(team) | (kind === 'catapult' ? 2 : 0) | (kind === 'worker' ? 1 << 5 : kind === 'soldier' ? (1 << 5) | (1 << 7) : kind === 'archer' ? 1 << 5 : 0), C = B ? null : meta.rigs[kind].clips.idle;
-      push(kind, 0, !B, 0, 0, 0, 0, 1, team, mk, 0.3, B ? 0 : C.f, B ? 0 : C.f, 0, 0, 0, 0, 1e4, 1);
+      lists.clear(); const mk = emblem(team) | (kind === 'catapult' ? 2 : 0) | (kind === 'worker' ? 1 << 5 : kind === 'soldier' ? (1 << 5) | (1 << 7) : kind === 'archer' ? 1 << 5 : kind === 'monk' ? 1 << 7 : 0) | gearOf(kind, 2, 2)[0], C = B ? null : meta.rigs[kind].clips.idle;
+      push(kind, 0, !B, 0, 0, 0, 0, 1, team, mk, 0.3, B ? 0 : C.f, B ? 0 : C.f, 0, gearOf(kind, 2, 2)[1], 0, 0, 1e4, 1);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, N, N); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, inst); drawLists(lists, P.obj, P.skin);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb2); gl.blitFramebuffer(0, 0, N, N, 0, 0, N, N, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -467,8 +483,6 @@ export function createRenderer(canvas, pack) {
   return {
     gl, st, Q, fx, portraits, render,
     setLod(k) { lodK = k; },
-    /** Appelé à chaque impact visible d'une animation (hache, maillet, pas, sabot) : le son suit le geste. */
-    onBeat(f) { onBeat = f; },
     heightOf: (k) => BH[k],
     setShadow(s) { Q.shadow = s; if (s) shadowSize(s); },
     worldReady() {

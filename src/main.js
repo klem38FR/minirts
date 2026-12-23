@@ -12,7 +12,8 @@ import { createRenderer, BH } from './render/renderer.js';
 import { cam, updateCam, snapCam, project, viewQuad } from './render/camera.js';
 import { groundH } from './render/terrain.js';
 import { $, msg, refreshUI, setIcons, blankUI, resetUI, hideTip, segInit, coarse, names } from './ui.js';
-import { sfx, world, scene, AU, volumes, initAudio, probe, REPERTOIRE } from './audio.js';
+import { sfx, AU, volumes, initAudio, probe, REPERTOIRE } from './audio.js';
+import { setMood, mood, renderMusic } from './music.js';
 import { apm } from './apm.js';
 import { multi, remote, sendCmd } from './multi.js';
 import { alpha, clientTick } from './net/sync.js';
@@ -29,7 +30,6 @@ const seesPx = (x, y) => G.reveal || vis[tIdx(tileOf(x), tileOf(y))];
 Object.assign(bus, {
   sfx, ui: refreshUI, act: () => apm.act(), send: sendCmd, end: endGame,
   msg: (t, cls, team = ME) => (team === ME ? msg(t, cls) : remote('msg', t, cls)),
-  snd: (n, x, y, team) => { world(n, x, y, team); remote('snd', n, x, y, team); },
   fx: (t, x, y, e) => { if (seesPx(x, y)) R.fx(t, x, y, e); remote('fx', t, x, y, e); },
   tree: (i) => { R.treeCut(i); mmDirty = true; remote('tree', i); },
   built: (b) => R.built(b),
@@ -70,13 +70,14 @@ function overlay(al) {
   for (const e of G.ents) {
     if (e.dead || e.inside || e.kind === 'mine') continue;
     const f = e.hp / e.maxhp, s = sel.has(e);
-    if ((!s && f >= 0.999) || (foe(e) && !seeEnt(e))) continue;
+    if ((!s && f >= 0.999 && !(e.cv > 0)) || (foe(e) && !seeEnt(e))) continue;
     const x = (e.isB ? e.x : e.px + (e.x - e.px) * al) / 16, z = (e.isB ? e.y : e.py + (e.y - e.py) * al) / 16;
-    const p = project(x, groundH(x, z) + (e.isB ? Math.min(BH[e.kind], 9) * 0.86 : e.kind === 'knight' ? 2.75 : e.kind === 'catapult' ? 2.1 : 2.12), z);
+    const p = project(x, groundH(x, z) + (e.isB ? Math.min(BH[e.kind], 9) * 0.86 : e.kind === 'knight' ? 2.75 : e.kind === 'catapult' ? 2.1 : 2.2), z);
     if (!p || p[2] > cam.dist + 60 || (cam.ground > 0.5 && p[2] > 38)) continue;
     const k = cam.focal / p[2], w = Math.max(18, Math.min(e.isB ? 130 : 70, (e.isB ? e.w * 1.2 : 0.95) * k));
     octx.fillStyle = 'rgba(0,0,0,.65)'; octx.fillRect(p[0] - w / 2 - 1, p[1] - 1, w + 2, 6);
     octx.fillStyle = f > 0.6 ? '#78d08a' : f > 0.3 ? '#e3c04f' : '#e45f4c'; octx.fillRect(p[0] - w / 2, p[1], w * Math.max(0, f), 4);
+    if (e.cv > 0) { const W = Math.max(30, w); octx.fillStyle = 'rgba(0,0,0,.7)'; octx.fillRect(p[0] - W / 2 - 1, p[1] - 10, W + 2, 7); octx.fillStyle = '#b47bff'; octx.fillRect(p[0] - W / 2, p[1] - 9, W * Math.min(1, e.cv), 5); }
   }
   if (G.box) { const b = G.box, x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1), w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0); octx.strokeStyle = '#7fe08e'; octx.fillStyle = 'rgba(127,224,142,.1)'; octx.lineWidth = 1.2; octx.fillRect(x, y, w, h); octx.strokeRect(x + 0.5, y + 0.5, w, h); }
 }
@@ -101,6 +102,22 @@ function drawMini() {
   for (const p of G.pings) { mctx.strokeStyle = `rgba(255,90,69,${Math.min(1, p.t)})`; mctx.lineWidth = 1.2; mctx.beginPath(); mctx.arc(p.x / TS, p.y / TS, 2 + ((3 - p.t) % 1) * 9, 0, 7); mctx.stroke(); }
 }
 
+// ---- la musique suit la bataille ----
+let moodT = 0;
+function score(dt) {
+  if ((moodT -= dt) > 0) return;
+  moodT = 0.25;
+  let n = 0;
+  if (G.state === 'play')
+    for (const e of G.ents) {
+      if (e.dead || e.kind === 'mine') continue;
+      // Coups reçus par les nôtres, ou coups portés sous nos yeux.
+      if (own(e) && e.flash > 0) n += 2;
+      else if (!e.isB && G.time - e.atkAt < 2.2 && (own(e) || seeEnt(e))) n += 1;
+    }
+  setMood(n ? Math.min(1, 0.42 + n * 0.035) : 0, G.paused || !!G.wait);
+}
+
 // ---- boucle ----
 export function frame(dt) {
   if (dirtySize) { dirtySize = false; resize(); }
@@ -115,7 +132,7 @@ export function frame(dt) {
   } else if (G.state === 'menu') { cam.yaw += dt * 0.03; cam.zoom = 0.44 + 0.05 * Math.sin(lastT / 9000); }
   const al = G.remote ? alpha(performance.now()) : acc / STEP;
   updateCam(dt, cv.clientWidth, cv.clientHeight);
-  R.render(live || G.state === 'menu' ? dt : 0, al, ordPt); overlay(al); drawMini(); scene(dt);
+  R.render(live || G.state === 'menu' ? dt : 0, al, ordPt); overlay(al); drawMini(); score(dt);
   if (G.state === 'play' && (uiT -= dt) <= 0) { uiT = 0.2; refreshUI(false); $('#apm').textContent = `${apm.now} APM`; }
 }
 function loop(now) {
@@ -161,13 +178,13 @@ function showPause(on, by) {
   $('#ovPause').hidden = !on; $('#pBy').textContent = by ? `Pause demandée par ${by}. Chacun de vous peut reprendre.` : ''; $('#pName').value = pseudo;
   if (on) { hideTip(); $('#bResume').focus(); }
 }
-function pause() { if (!G || G.state !== 'play' || G.paused || G.wait) return; if (G.mp) return multi.pause(true); G.paused = true; sfx('pause'); showPause(true); }
-function resume() { if (!G || !G.paused) return; if (G.mp) return multi.pause(false); G.paused = false; sfx('resume'); showPause(false); }
+function pause() { if (!G || G.state !== 'play' || G.paused || G.wait) return; if (G.mp) return multi.pause(true); G.paused = true; showPause(true); }
+function resume() { if (!G || !G.paused) return; if (G.mp) return multi.pause(false); G.paused = false; showPause(false); }
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
 function endGame(winner, why) {
   G.state = 'end';
   const win = winner === ME, S = G.stats, f = multi.foeApm, a = 1 - ME;
-  multi.ended(winner); showPause(false); hideTip(); sfx(win ? 'win' : 'lose');
+  multi.ended(winner); showPause(false); hideTip();
   $('#endT').textContent = win ? 'Victoire' : 'Défaite'; $('#endT').className = win ? 'win' : 'lose';
   $('#endL').textContent = why || (G.mp ? (win ? `Le dernier bâtiment de ${names[a]} est tombé.` : `${names[a]} a rasé votre dernier bâtiment.`) : win ? 'Le camp du Clan Écarlate est réduit en cendres. Vos terres sont en paix.' : 'Votre dernier bâtiment est tombé. Le Clan Écarlate règne sur ces terres.');
   const rows = [['Durée', fmt(G.time)], ['Actions par minute (moyenne)', apm.avg, f[0]], ['Actions par minute (pointe)', apm.peak, f[1]], ['Unités formées', 'made'], ['Ennemis éliminés', 'kills'], ['Bâtiments détruits', 'razed'], ['Unités perdues', 'lost'], ['Or récolté', 'gold'], ['Bois récolté', 'wood']];
@@ -202,14 +219,15 @@ async function boot() {
   segInit('#diffSeg', 'd', chosen, (v) => (chosen = v));
   segInit('#speedSeg', 's', '1', (v) => { if (G) G.speed = +v; });
   segInit('#soundSeg', 'o', '1', (v) => { AU.on = v === '1'; volumes(); });
-  for (const [id, k] of [['#volFx', 'fx'], ['#volAmb', 'amb']]) {
+  for (const [id, k] of [['#volFx', 'fx'], ['#volMus', 'mus']]) {
     const v = parseFloat(store.get('tdb-vol-' + k)); if (v >= 0 && v <= 1) AU[k] = v;
     $(id).value = AU[k] * 100; $(id).addEventListener('input', () => { AU[k] = $(id).value / 100; volumes(); store.set('tdb-vol-' + k, AU[k]); });
     $(id).addEventListener('change', () => { if (k === 'fx') sfx('o.rally'); });
   }
   setPseudo(store.get('tdb-pseudo') || 'Joueur');
   for (const i of document.querySelectorAll('[data-pseudo]')) i.addEventListener('change', () => { setPseudo(i.value); i.value = pseudo; });
-  R.onBeat((n, e) => world(n, e.x, e.y, e.team));
+  // Le navigateur n'autorise le son qu'après un premier geste : la musique commence dès le menu.
+  for (const t of ['pointerdown', 'keydown']) addEventListener(t, initAudio, { once: true, capture: true });
   segInit('#fpsSeg', 'f', '0', (v) => ($('#fps').hidden = v === '0'));
   segInit('#qualSeg', 'q', qual, setQual);
   setControls({ pause, resume });
@@ -229,7 +247,7 @@ async function boot() {
   multi.init({ enter: enterGame, menu: toMenu, end: endGame, pseudo: () => pseudo, pause: showPause });
   const dbg = new URLSearchParams(location.search);
   if (dbg.has('fps')) $('#fps').hidden = false;
-  if (dbg.has('debug')) window.__tdb = { get G() { return G; }, R, cam, startGame, step, frame, snapCam, bus, core, apm, probe, REPERTOIRE, multi };
+  if (dbg.has('debug')) window.__tdb = { get G() { return G; }, R, cam, startGame, step, frame, snapCam, bus, core, apm, probe, REPERTOIRE, multi, mood, renderMusic };
   if (!dbg.has('stop')) requestAnimationFrame((t) => { lastT = t; loop(t); });
 }
 boot();

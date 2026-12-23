@@ -1,5 +1,5 @@
 // Règles du jeu : ordres, combat, construction, séparation, visibilité.
-import { TS, MW, MH, NT, GRASS, TREE, DEF, UPG, BARM, B_ARM, BASE_SUPPLY } from '../config.js';
+import { TS, MW, MH, NT, GRASS, TREE, DEF, UPG, BARM, B_ARM, BASE_SUPPLY, CONV } from '../config.js';
 import { G, bus, terrain, wood, bmap, stump, VIS, EXPL, ME, clamp, tIdx, tileOf } from './state.js';
 import {
   passable,
@@ -57,18 +57,33 @@ export const lvl = (team, k) => G.upg[team][k] || 0;
 export function upCost(team, k) {
   const l = lvl(team, k),
     c = UPG[k].cost;
-  return [Math.round(c[0] * 1.1 ** l), Math.round(c[1] * 1.1 ** l)];
+  const g = UPG[k].grow || 1.1;
+  return [Math.round(c[0] * g ** l), Math.round(c[1] * g ** l)];
 }
 export function costOf(team, k) {
   return DEF[k] ? DEF[k].cost : upCost(team, k);
 }
 export function armOf(t) {
-  return t.isB ? B_ARM[t.kind] || BARM : DEF[t.kind].arm + lvl(t.team, 'upArm');
+  return t.isB ? B_ARM[t.kind] || BARM : DEF[t.kind].arm + 2 * lvl(t.team, 'upArm');
 }
 export function carryAmt(u, type) {
   const b = 10 * 1.1 ** lvl(u.team, type === 'g' ? 'upPick' : 'upAxe');
   return Math.round(b * (G.ai && u.team === 1 ? G.cfg.mult : 1));
 }
+/** Vie maximale d'un type pour un camp, recherches de l'Académie comprises. */
+export function maxHp(kind, team) {
+  const d = DEF[kind];
+  return Math.round(d.hp * (team > 1 ? 1 : d.B ? 1 + 0.2 * lvl(team, 'upArch') : 1 + 0.1 * lvl(team, 'upHp')));
+}
+/** Remet la vie maximale à jour en gardant la proportion de vie restante. */
+export function refit(e) {
+  const m = maxHp(e.kind, e.team);
+  if (m === e.maxhp) return;
+  e.hp *= m / e.maxhp;
+  e.maxhp = m;
+}
+/** Paysans et moines ne partent pas au combat d'eux-mêmes. */
+export const civil = (k) => k === 'worker' || k === 'monk';
 export function newEnt(o) {
   o.id = G.nid++;
   G.ents.push(o);
@@ -76,7 +91,8 @@ export function newEnt(o) {
   return o;
 }
 export function mkUnit(kind, team, x, y) {
-  const d = DEF[kind];
+  const d = DEF[kind],
+    hp = maxHp(kind, team);
   return newEnt({
     kind,
     team,
@@ -86,8 +102,8 @@ export function mkUnit(kind, team, x, y) {
     px: x,
     py: y,
     r: d.r,
-    hp: d.hp,
-    maxhp: d.hp,
+    hp,
+    maxhp: hp,
     order: { t: 'idle' },
     path: null,
     pi: 0,
@@ -107,12 +123,16 @@ export function mkUnit(kind, team, x, y) {
     fail: 0,
     inside: false,
     react: 0,
+    side: 0,
+    cv: 0,
+    rest: 0,
     oq: [],
   });
 }
-export function mkBuilding(kind, team, tx, ty, done) {
-  const d = DEF[kind];
-  const b = newEnt({
+const blank = (kind, team, tx, ty, done) => {
+  const d = DEF[kind],
+    hp = maxHp(kind, team);
+  return {
     kind,
     team,
     isB: true,
@@ -123,8 +143,8 @@ export function mkBuilding(kind, team, tx, ty, done) {
     x: (tx + d.w / 2) * TS,
     y: (ty + d.h / 2) * TS,
     r: (d.w * TS) / 2,
-    hp: done ? d.hp : Math.max(1, (d.hp * 0.1) | 0),
-    maxhp: d.hp,
+    hp: done ? hp : Math.max(1, (hp * 0.1) | 0),
+    maxhp: hp,
     done,
     prog: done ? 1 : 0,
     queue: [],
@@ -134,9 +154,50 @@ export function mkBuilding(kind, team, tx, ty, done) {
     flash: 0,
     seen: 0,
     gold: 0,
-  });
-  for (let y = ty; y < ty + d.h; y++) for (let x = tx; x < tx + d.w; x++) bmap[tIdx(x, y)] = b.id;
+    plan: false,
+  };
+};
+const occupy = (b) => { for (let y = b.ty; y < b.ty + b.h; y++) for (let x = b.tx; x < b.tx + b.w; x++) bmap[tIdx(x, y)] = b.id; };
+export function mkBuilding(kind, team, tx, ty, done) {
+  const b = newEnt(blank(kind, team, tx, ty, done));
+  occupy(b);
   return b;
+}
+// ---- Plans : bâtiments posés mais pas commencés. Ils vivent dans G.plans, hors de G.ents :
+// aucune collision, aucune vision, invisibles pour l'adversaire jusqu'au premier coup de marteau.
+export function mkPlan(kind, team, tx, ty) {
+  const b = blank(kind, team, tx, ty, false);
+  b.plan = true;
+  b.id = G.nid++;
+  G.plans.push(b);
+  G.byId.set(b.id, b);
+  return b;
+}
+export function dropPlan(b, back = 1) {
+  if (!b.plan || b.dead) return;
+  b.dead = true;
+  G.plans = G.plans.filter((p) => p !== b);
+  G.byId.delete(b.id);
+  if (back) refund(b.team, DEF[b.kind].cost, back);
+  freeBuilders(b);
+}
+/** Premier coup de marteau : le plan devient un chantier réel. */
+export function raise(b) {
+  b.plan = false;
+  G.plans = G.plans.filter((p) => p !== b);
+  b.maxhp = maxHp(b.kind, b.team);
+  b.hp = Math.max(1, (b.maxhp * 0.1) | 0);
+  G.ents.push(b);
+  occupy(b);
+  if (seeEnt(b)) bus.built(b);
+  pushOut(b);
+}
+export function freeBuilders(b) {
+  for (const u of G.ents) {
+    if (u.dead || u.isB) continue;
+    if (u.oq.length) u.oq = u.oq.filter((o) => o.b !== b);
+    if (u.order.t === 'build' && u.order.b === b) setOrder(u, { t: 'idle' });
+  }
 }
 export function freeB(b) {
   for (let y = b.ty; y < b.ty + b.h; y++)
@@ -175,10 +236,11 @@ export function seeEnt(e, t = ME) {
 export const canSee = (team, e) => (G.ai && team === 1) || seeEnt(e, team);
 export const seenBy = (e, t = ME) => !!((e.seen >> t) & 1);
 const tell = (team, t, cls) => bus.msg(t, cls, team);
-const cue = (n, e) => bus.snd(n, e.x, e.y, e.team);
 export function atkOf(u, t) {
   const d = DEF[u.kind];
-  return (d.atk || 0) + (!u.isB ? lvl(u.team, 'upAtk') : 0) + (t && d.bonus && d.bonus === t.kind ? 1 : 0);
+  if (!d.atk) return 0;
+  const a = d.atk + (!u.isB ? 2 * lvl(u.team, 'upAtk') : 0);
+  return Math.round(a * (d.proj ? 1 + 0.2 * lvl(u.team, 'upFire') : 1) * 10) / 10 + (t && d.bonus && d.bonus === t.kind ? 1 : 0);
 }
 export function supply(team) {
   let cap = BASE_SUPPLY,
@@ -256,7 +318,6 @@ export function findMineNear(x, y, maxD) {
 // ---- Ordres ----
 export function setOrder(u, o) {
   const p = u.order;
-  if (p.t === 'build' && !p.b && p.paid) refund(u.team, DEF[p.kind].cost);
   if (u.inside) exitMine(u, p.mine);
   u.order = o;
   u.path = null;
@@ -264,9 +325,9 @@ export function setOrder(u, o) {
   u.fail = 0;
   u.pmode = null;
   u.working = false;
+  u.hit = 0;
 }
 export function clearQ(u) {
-  for (const o of u.oq) if (o.t === 'build' && !o.b && o.paid) refund(u.team, DEF[o.kind].cost);
   u.oq = [];
 }
 export function issue(u, o, shift) {
@@ -334,7 +395,6 @@ export function strike(u, t, d) {
     else {
       hurt(t, atkOf(u, t), u);
       bus.fx('spark', t.x, t.y, t);
-      cue(t.isB ? 'hitB' : u.kind === 'knight' ? 'hitK' : u.kind === 'worker' ? 'hitW' : 'hit', t);
     }
   }
 }
@@ -383,14 +443,20 @@ export function updUnit(u, dt) {
     u.stuckT = 0;
   }
   const o = u.order;
-  switch (o.t) {
+  // La cible vient d'être convertie : elle est des nôtres.
+  if (u.kind !== 'monk' && o.tgt && o.tgt.team === u.team) {
+    if (o.t === 'attack') setOrder(u, { t: 'idle' });
+    else o.tgt = null;
+  }
+  if (u.kind === 'monk' && monk(u, dt, d)) return;
+  switch (u.order.t) {
     case 'idle':
       u.fail = 0;
       if (u.oq.length) {
         setOrder(u, u.oq.shift());
         break;
       }
-      if (u.kind !== 'worker' && (u.scan -= dt) <= 0) {
+      if (!civil(u.kind) && (u.scan -= dt) <= 0) {
         u.scan = 0.35;
         const e = findEnemy(u, d.sight * TS);
         if (e) setOrder(u, { t: 'amove', x: u.x, y: u.y, tgt: e, guard: true, ox: u.x, oy: u.y });
@@ -430,7 +496,7 @@ export function updUnit(u, dt) {
         o.tgt = null;
         o.giveup = true;
       }
-      if (!o.tgt && !o.giveup && (u.scan -= dt) <= 0) {
+      if (!o.tgt && !o.giveup && d.atk && (u.scan -= dt) <= 0) {
         u.scan = 0.35;
         const e = findEnemy(u, d.sight * TS);
         if (e) {
@@ -499,7 +565,6 @@ export function gather(u, o, dt, d) {
     if (edgeDist(u, dr) <= 22) {
       G.res[u.team][u.carry.t === 'g' ? 0 : 1] += u.carry.n;
       G.stats[u.team][u.carry.t === 'g' ? 'gold' : 'wood'] += u.carry.n;
-      cue(u.carry.t === 'g' ? 'dropG' : 'dropW', u);
       u.carry = null;
       o.ph = 'go';
       o.drop = null;
@@ -630,14 +695,14 @@ export function clearTree(i) {
   bus.tree(i);
 }
 export function build(u, o, dt, d) {
-  let b = o.b;
-  if (b && (b.dead || b.done)) {
+  const b = o.b;
+  if (b.dead || b.done) {
     setOrder(u, { t: 'idle' });
     return;
   }
-  const dd = DEF[o.kind || b.kind];
-  const tx = b ? b.tx : o.tx,
-    ty = b ? b.ty : o.ty;
+  const dd = DEF[b.kind],
+    tx = b.tx,
+    ty = b.ty;
   const dist = rectDist(u, tx, ty, dd.w, dd.h);
   if (dist > 22) {
     if (!u.path) {
@@ -656,20 +721,21 @@ export function build(u, o, dt, d) {
     }
     return;
   }
-  if (!b) {
-    if (!canPlace(o.kind, tx, ty, u.team, false, u)) {
-      tell(u.team, 'Emplacement bloqué : construction annulée.', 'bad');
-      setOrder(u, { t: 'idle' });
+  u.working = true;
+  u.path = null;
+  u.dir = Math.atan2(b.y - u.y, b.x - u.x);
+  if (b.plan) {
+    // Le geste d'abord : le chantier n'apparaît qu'au moment où le premier coup porte.
+    u.hit += dt;
+    if (u.hit < 0.6) return;
+    if (!canPlace(b.kind, tx, ty, u.team, false)) {
+      tell(u.team, 'Emplacement bloqué : construction annulée et remboursée.', 'bad');
+      dropPlan(b);
       return;
     }
-    o.paid = false;
-    b = mkBuilding(o.kind, u.team, tx, ty, false);
-    o.b = b;
-    if (seeEnt(b)) bus.built(b);
-    pushOut(b);
+    raise(b);
+    if (rectDist(u, tx, ty, dd.w, dd.h) > 22) return;
   }
-  u.working = true;
-  u.dir = Math.atan2(b.y - u.y, b.x - u.x);
   const T = DEF[b.kind].time;
   b.prog += dt / T;
   b.hp = Math.min(b.maxhp, b.hp + (b.maxhp * 0.9 * dt) / T);
@@ -682,7 +748,6 @@ export function build(u, o, dt, d) {
 }
 export function onBuilt(b) {
   tell(b.team, `${DEF[b.kind].name} : construction terminée.`, 'good');
-  cue('built', b);
 }
 export function pushOut(b) {
   for (const e of G.ents) {
@@ -701,7 +766,7 @@ export function pushOut(b) {
     }
   }
 }
-export function canPlace(kind, tx, ty, team, checkExpl, builder) {
+export function canPlace(kind, tx, ty, team, checkExpl) {
   const d = DEF[kind];
   if (tx < 1 || ty < 1 || tx + d.w > MW - 1 || ty + d.h > MH - 1) return false;
   for (let y = ty; y < ty + d.h; y++)
@@ -732,8 +797,8 @@ export function updBuilding(b, dt) {
       b.queue.shift();
       if (UPG[k]) {
         G.upg[b.team][k] = lvl(b.team, k) + 1;
-        tell(b.team, `${UPG[k].name} niveau ${G.upg[b.team][k]} : recherche terminée.`, 'good');
-        cue('study', b);
+        if (k === 'upHp' || k === 'upArch') for (const e of [...G.ents, ...G.plans]) if (!e.dead && e.team === b.team) refit(e);
+        tell(b.team, `${UPG[k].name}${UPG[k].max > 1 ? ` niveau ${G.upg[b.team][k]}` : ''} : recherche terminée.`, 'good');
       } else spawnFrom(b, k);
     }
   }
@@ -779,7 +844,6 @@ export function spawnFrom(b, k) {
   if (!best) best = nearestFree(b.tx, b.ty + b.h) || [b.tx, b.ty + b.h];
   const u = mkUnit(k, b.team, (best[0] + 0.5) * TS, (best[1] + 0.5) * TS);
   G.stats[b.team].made++;
-  cue('ready.' + k, b);
   if (b.rally) {
     const R = b.rally;
     if (k === 'worker' && R.mine && !R.mine.dead) setOrder(u, { t: 'gather', mine: R.mine, ph: 'go' });
@@ -805,13 +869,13 @@ export function shoot(src, t, d) {
     t: 0,
     T: Math.max(0.12, dist / sp),
     tgt: t,
-    dmg: src.isB ? d.atk : atkOf(src, d.proj === 'arrow' ? t : null),
+    dmg: atkOf(src, d.proj === 'arrow' ? t : null),
+    fire: lvl(src.team, 'upFire') > 0,
     team: src.team,
     att: src,
     splash: d.splash || 0,
     bonusB: d.bonusB || 1,
   });
-  cue(d.proj === 'stone' ? 'throw' : 'arrow', src);
 }
 export function updProj(dt) {
   for (const p of G.proj) {
@@ -827,7 +891,7 @@ export function updProj(dt) {
     if (f >= 1) {
       p.done = true;
       if (p.k === 'arrow') {
-        if (p.tgt && !p.tgt.dead) hurt(p.tgt, p.dmg, p.att);
+        if (p.tgt && !p.tgt.dead && p.tgt.team !== p.team) hurt(p.tgt, p.dmg, p.att);
       } else {
         for (const e of G.ents) {
           if (e.dead || e.team === p.team || e.team === 2 || e.inside) continue;
@@ -835,7 +899,6 @@ export function updProj(dt) {
           if (dd <= p.splash * TS) hurt(e, p.dmg * (e.isB ? p.bonusB : 1) * (dd > TS * 0.5 ? 0.6 : 1), p.att);
         }
         bus.fx('impact', p.tx, p.ty);
-        bus.snd('boom', p.tx, p.ty, 2);
       }
     }
   }
@@ -859,14 +922,14 @@ export function react(t, att) {
       !e.dead &&
       e.team === t.team &&
       e !== t &&
-      e.kind !== 'worker' &&
+      !civil(e.kind) &&
       e.order.t === 'idle' &&
       Math.hypot(e.x - t.x, e.y - t.y) < 7 * TS
     )
       list.push(e);
   });
   for (const e of list) {
-    if (e.kind === 'worker' || e.dead) continue;
+    if (civil(e.kind) || e.dead) continue;
     const o = e.order.t;
     if (o === 'idle' || (o === 'amove' && !e.order.tgt))
       setOrder(e, { t: 'amove', x: e.x, y: e.y, tgt: att, guard: o === 'idle', ox: e.x, oy: e.y });
@@ -880,14 +943,10 @@ export function kill(e, att) {
     if (e.kind !== 'mine') {
       decal({ k: 'rubble', x: e.x, y: e.y, w: e.w, t: 30, id: e.id, team: e.team });
       bus.fx('collapse', e.x, e.y, e);
-      bus.snd('collapse', e.x, e.y, e.team);
     } else for (const t of [0, 1]) if (EXPL[t][tIdx(e.tx, e.ty)]) tell(t, 'Une mine d’or est épuisée.');
   } else {
     clearQ(e);
-    const bo = e.order;
-    if (bo.t === 'build' && !bo.b && bo.paid) refund(e.team, DEF[bo.kind].cost);
     decal({ k: 'corpse', kind: e.kind, x: e.x, y: e.y, dir: e.dir, t: 12, at: G.time, team: e.team, id: e.id });
-    cue(e.kind === 'knight' ? 'dieK' : e.kind === 'catapult' ? 'collapse' : 'die', e);
   }
   if (e.team === 2) return;
   if (!e.isB) {
@@ -901,14 +960,151 @@ function decal(d) {
 }
 export function alertAt(t) {
   if (t.team === 2) return;
-  const dt = G.time - G.alertT[t.team];
-  if (dt > 12) {
+  // L'alerte ne sonne qu'après 10 secondes sans le moindre dégât reçu.
+  const calm = G.time - G.hurtT[t.team] >= 10;
+  G.hurtT[t.team] = G.time;
+  if (calm) {
     G.alertT[t.team] = G.time;
     tell(t.team, 'Vous êtes attaqué !', 'bad');
     bus.alert(t.team, t.x, t.y, true);
-  } else if (dt > 3) bus.alert(t.team, t.x, t.y, false);
+  } else if (G.time - G.alertT[t.team] > 3) {
+    G.alertT[t.team] = G.time;
+    bus.alert(t.team, t.x, t.y, false);
+  }
+}
+// ---- Moines ----
+/** Allié blessé le plus proche, combattants d'abord. */
+export function findWounded(u, rad) {
+  let best = null,
+    bs = 1e9;
+  near(u.x, u.y, rad, (e) => {
+    if (e === u || e.dead || e.inside || e.team !== u.team || e.hp > e.maxhp - 1) return;
+    const d = Math.hypot(e.x - u.x, e.y - u.y);
+    if (d > rad) return;
+    const s = d + (e.hp / e.maxhp) * 3 * TS;
+    if (s < bs) (bs = s), (best = e);
+  });
+  return best;
+}
+/** S'approche à portée d'une unité. Renvoie true une fois à portée. */
+function closeIn(u, t, r, dt, d) {
+  if (Math.hypot(t.x - u.x, t.y - u.y) <= r) {
+    u.path = null;
+    return true;
+  }
+  u.rp -= dt;
+  if (!u.path || u.rp <= 0) {
+    const np = findPath(u, goalEnt(t, Math.max(1, r / TS - 0.7)), t.x / TS, t.y / TS);
+    if (np) {
+      u.path = np;
+      u.pi = 0;
+      u.rp = 0.6;
+    }
+  }
+  if (u.path && moveAlong(u, dt, d.spd)) steer(u, t.x, t.y, d.spd * dt);
+  return false;
+}
+function mend(u, t, dt, d) {
+  u.working = true;
+  u.dir = Math.atan2(t.y - u.y, t.x - u.x);
+  t.hp = Math.min(t.maxhp, t.hp + d.heal * dt);
+  if (u.cd <= 0) {
+    u.cd = 0.45;
+    bus.fx('heal', t.x, t.y, t);
+  }
+}
+/** Ordres propres au moine. Renvoie true si le pas est entièrement traité ici. */
+function monk(u, dt, d) {
+  const o = u.order,
+    R = d.rng * TS;
+  if (o.t === 'convert') {
+    convert(u, o, dt, d);
+    return true;
+  }
+  if (o.t === 'heal') {
+    const t = o.tgt;
+    if (t.dead || t.team !== u.team || (!t.inside && t.hp >= t.maxhp)) {
+      setOrder(u, o.back && !u.oq.length ? o.back : { t: 'idle' });
+      return true;
+    }
+    if (!t.inside && closeIn(u, t, R, dt, d)) mend(u, t, dt, d);
+    return true;
+  }
+  // Au repos, en marche d'attaque ou en position tenue, il soigne ceux qui en ont besoin autour de lui.
+  if (o.t !== 'idle' && o.t !== 'amove' && o.t !== 'hold') return false;
+  if (o.t === 'idle' && u.oq.length) return false;
+  if ((u.scan -= dt) <= 0) {
+    u.scan = 0.4;
+    const w = findWounded(u, o.t === 'hold' ? R : d.sight * TS);
+    if (w && o.t !== 'hold') {
+      setOrder(u, { t: 'heal', tgt: w, back: o.t === 'amove' ? { t: 'amove', x: o.x, y: o.y } : { t: 'idle' } });
+      return true;
+    }
+    if (o.t === 'hold') o.tgt = w;
+  }
+  if (o.t !== 'hold') return false;
+  if (o.tgt && !o.tgt.dead && !o.tgt.inside && o.tgt.team === u.team && o.tgt.hp < o.tgt.maxhp && Math.hypot(o.tgt.x - u.x, o.tgt.y - u.y) <= R) mend(u, o.tgt, dt, d);
+  else o.tgt = null;
+  return true;
+}
+/** Peut-il tenter une conversion ? Renvoie la raison du refus, ou null. */
+export function convRefusal(u) {
+  if (!lvl(u.team, 'upConv')) return 'Recherchez d’abord la conversion à l’église (1000 or).';
+  if (u.rest > G.time) return `Ce moine doit encore se recueillir ${Math.ceil(u.rest - G.time)} s.`;
+  return null;
+}
+/** 4 s cumulées à moins de 6 m ; entre 6 et 12 m la jauge attend ; au-delà de 12 m elle est perdue. */
+function convert(u, o, dt, d) {
+  const t = o.tgt;
+  if (t.dead || t.team === u.team || !canSee(u.team, t) || convRefusal(u)) {
+    setOrder(u, { t: 'idle' });
+    return;
+  }
+  const D = t.inside ? 1e9 : Math.hypot(t.x - u.x, t.y - u.y);
+  if (D > CONV.far) o.p = 0;
+  if (closeIn(u, t, CONV.near - 4, dt, d) || D <= CONV.near) {
+    u.working = true;
+    u.dir = Math.atan2(t.y - u.y, t.x - u.x);
+    o.p += dt;
+    if (u.cd <= 0) {
+      u.cd = 0.3;
+      bus.fx('conv', t.x, t.y, t);
+    }
+  }
+  if (o.p > 0) t.cv = Math.max(t.cv, o.p / CONV.time);
+  if (o.p < CONV.time) return;
+  u.rest = G.time + CONV.rest;
+  setOrder(u, { t: 'idle' });
+  defect(t, u.team);
+}
+/** L'unité change de camp. */
+function defect(t, team) {
+  tell(t.team, `${DEF[t.kind].name} converti par l’ennemi !`, 'bad');
+  tell(team, `${DEF[t.kind].name} ennemi converti.`, 'good');
+  G.stats[t.team].lost++;
+  clearQ(t);
+  setOrder(t, { t: 'idle' });
+  t.team = team;
+  t.cv = 0;
+  t.rest = 0;
+  refit(t);
+  bus.fx('defect', t.x, t.y, t);
+  for (const e of G.ents) if (!e.dead && !e.isB && e.team === team) e.oq = e.oq.filter((o) => o.tgt !== t);
 }
 // ---- Séparation des unités ----
+// Deux unités en marche ne se repoussent jamais de face : chacune glisse sur le côté sans perdre son avance.
+// (L'ancienne poussée tournante les faisait s'enrouler l'une autour de l'autre.)
+const slide = (u, nx, ny) => {
+  // n : direction du voisin. Composantes le long du cap et en travers.
+  const cx = Math.cos(u.dir),
+    cy = Math.sin(u.dir),
+    a = nx * cx + ny * cy,
+    s = nx * -cy + ny * cx;
+  if (a < 0.2) return [-nx, -ny];
+  // Presque de face : tout le monde serre à droite, le croisement est donc toujours cohérent.
+  const k = Math.abs(s) < 0.45 ? -1 : -Math.sign(s);
+  return [-cy * k, cx * k];
+};
 export function separate() {
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
@@ -916,35 +1112,50 @@ export function separate() {
     const uw = u.order.t === 'gather' || u.order.t === 'build';
     near(u.x, u.y, 24, (v) => {
       if (v.id <= u.id || v.dead || v.inside) return;
-      if (uw && u.team === v.team && (v.order.t === 'gather' || v.order.t === 'build')) return;
+      const ally = u.team === v.team;
+      if (uw && ally && (v.order.t === 'gather' || v.order.t === 'build')) return;
       let dx = v.x - u.x,
         dy = v.y - u.y;
-      const md = (u.r + v.r) * 0.8;
+      const both = u.moving && v.moving,
+        // Entre alliés en marche, on tolère que les corps se frôlent : la troupe reste fluide.
+        md = (u.r + v.r) * (both ? (ally ? 0.55 : 0.7) : 0.8);
       let d2 = dx * dx + dy * dy;
       if (d2 >= md * md) return;
       if (d2 < 0.01) {
-        dx = Math.random() - 0.5;
-        dy = Math.random() - 0.5;
-        d2 = dx * dx + dy * dy || 1;
+        const a = ((u.id * 2.4 + v.id) % 6.28);
+        dx = Math.cos(a) * 0.1;
+        dy = Math.sin(a) * 0.1;
+        d2 = 0.01;
       }
       const d = Math.sqrt(d2),
-        push = md - d,
-        wu = u.moving && !v.moving ? 0.2 : !u.moving && v.moving ? 0.8 : 0.5;
-      let nx = dx / d,
-        ny = dy / d;
-      if (u.moving && v.moving) {
-        const ox = nx,
-          oy = ny;
-        nx = ox - oy * 0.8;
-        ny = oy + ox * 0.8;
-        const l = Math.hypot(nx, ny);
-        nx /= l;
-        ny /= l;
+        nx = dx / d,
+        ny = dy / d,
+        push = Math.min((md - d) * 0.6, 1.6);
+      if (!u.moving && !v.moving) {
+        const h = push * 0.5;
+        u.x -= nx * h; u.y -= ny * h; v.x += nx * h; v.y += ny * h;
+        return;
       }
-      u.x -= nx * push * wu;
-      u.y -= ny * push * wu;
-      v.x += nx * push * (1 - wu);
-      v.y += ny * push * (1 - wu);
+      const go = (e, x, y, k) => {
+        const [a, b] = slide(e, x, y);
+        e.x += a * k;
+        e.y += b * k;
+      };
+      if (both) {
+        go(u, nx, ny, push * 0.5);
+        go(v, -nx, -ny, push * 0.5);
+        return;
+      }
+      // Un seul marche : il contourne. L'allié au repos s'écarte un peu, pas celui qui se bat ou travaille.
+      const m = u.moving ? u : v,
+        s = u.moving ? v : u,
+        k = u.moving ? 1 : -1,
+        firm = !ally || s.working || s.order.t === 'hold' || G.time - s.atkAt < 1.5;
+      go(m, nx * k, ny * k, push * (firm ? 0.8 : 0.45));
+      if (!firm) {
+        s.x += nx * k * push * 0.4;
+        s.y += ny * k * push * 0.4;
+      }
     });
   }
   for (let i = 0; i < units.length; i++) {

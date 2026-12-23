@@ -20,8 +20,10 @@ Clavier AZERTY par défaut. **Tout se change** dans « Raccourcis clavier » (me
 | Pivoter et incliner, à toute hauteur | Clic molette + glisser, I / O et K / L, boutons de la mini-carte, deux doigts |
 | Zoomer, de l'isométrie à la hauteur de tête | Molette, Pg préc. / Pg suiv. |
 | Hauteur de tête, derrière l'unité choisie | W |
-| Construire et former | Touches à droite de ZQSD : E R T, F G H, C V |
-| Unités | M déplacer, A attaquer, X stop, H tenir, R récolter, B bâtir, T rapporter |
+| Construire et former | Touches à droite de ZQSD : E R T Y, F G H, C V B |
+| Unités | M déplacer, A attaquer, X stop, H tenir, R récolter, B bâtir, T rapporter, G soigner, C convertir |
+| Un paysan par bâtiment | Plusieurs paysans choisis, puis Maj + clic pour chaque bâtiment |
+| Reprendre un plan ou un chantier | Clic droit dessus avec n'importe quel paysan |
 | Armée, paysan inactif, hôtel de ville | Tab, point, N |
 | Groupes | Ctrl + 1 à 9 pour créer, 1 à 9 pour rappeler |
 | Pause | F10 |
@@ -30,9 +32,21 @@ Une unité cachée derrière un bâtiment apparaît en silhouette, à la couleur
 
 **APM** (actions par minute) : ordres, sélections et groupes de la dernière minute de jeu. Les mouvements de caméra ne comptent pas. La moyenne et la pointe figurent dans le bilan.
 
-## Sons
+## Bâtiments et recherches
 
-Tout est synthétisé, sans fichier audio. Chaque unité et chaque bâtiment a sa signature à la sélection, chaque ordre a son geste sonore (pioche, hache et scie, maillet, épée tirée, arc bandé, galop…). Les coups suivent les animations et sont placés dans l'espace selon la caméra. Rien ne s'entend à travers le brouillard de guerre. Volumes des effets et de l'ambiance dans le menu pause.
+- **Plans.** Un bâtiment posé est d'abord un plan : payé, sans collision et invisible pour l'adversaire. Il devient un chantier au premier coup de marteau. Retirer un plan rembourse tout, annuler un chantier rembourse 75 %.
+- **Forge.** Armes et Boucliers et armures, 5 niveaux chacun (+2 par niveau). L'aspect des lanciers, archers et cavaliers suit : toile au départ, puis cuir, fer, or, obsidienne, obsidienne à cimier. Les armes et les armures changent séparément.
+- **Église.** Forme les moines (150 or, 2 de population). Au repos ou en marche d'attaque, ils soignent les alliés blessés (4 PV/s). La recherche Conversion (1000 or) leur permet de convertir une unité : 4 s cumulées à moins de 6 m, jauge en attente entre 6 et 12 m, perdue au-delà, puis 2 min de repos. Une case mesure 2 m.
+- **Académie.** Trois recherches uniques : Vigueur (+10 % de vie des unités, 350 or et 200 bois), Traits enflammés (+20 % d'attaque des archers, tours et catapultes, 400 et 300), Architecture (+20 % de vie des bâtiments, 300 et 400).
+
+![Église, académie et plan en attente](docs/eglise-academie.jpg)
+![Niveaux d'équipement](docs/equipements.jpg)
+
+## Sons et musique
+
+Tout est synthétisé, sans fichier audio. Un son ne se joue que dans trois cas : une sélection, un ordre au clic droit, et l'alerte « Vous êtes attaqué », qui ne sonne qu'après 10 secondes sans dégâts reçus.
+
+La musique est une pièce originale en mode de ré (luth, harpe, flûte, vielle, bourdon). Pendant les combats, tambours, cordes et cors s'ajoutent et la cadence monte. Volumes séparés dans le menu pause.
 
 ## Partie à deux
 
@@ -65,14 +79,14 @@ Chaque push sur `main` redéploie le Worker (Workers Builds). Il faut pour cela 
 | `src/net`, `src/multi.js` | Connexion au salon, synchronisation, écrans de la partie à deux |
 | `worker` | Worker et salon Cloudflare |
 | `src/render` | Moteur WebGL2, caméra, relief, nuanceurs |
-| `src/audio.js` | Bande-son |
+| `src/audio.js`, `src/music.js` | Sons, partition et orchestre |
 | `src/keys.js` | Table des raccourcis, profils, conflits |
 | `blender` | Scripts des modèles et `minirts.blend` |
 | `assets/models.bin.gz` | Modèles et animations exportés |
 
 ## Modèles 3D
 
-`blender/minirts.blend` contient les personnages avec leur squelette et leurs actions (attente, course, attaque, coupe, chantier, portage, mort), les bâtiments, les arbres et les accessoires.
+`blender/minirts.blend` contient les personnages avec leur squelette et leurs actions (attente, course, attaque, coupe, chantier, portage, bénédiction, mort), une planche des niveaux d'équipement, les bâtiments, les arbres et les accessoires.
 
 **Les modèles sont générés par les scripts Python.** Une retouche faite à la main dans le `.blend` n'arrive pas dans le jeu et sera écrasée à la prochaine génération : modifier `chars.py` (personnages) ou `world.py` (bâtiments, nature), puis :
 
@@ -82,5 +96,7 @@ npm run build
 ```
 
 Cette commande écrit aussi un `.blend` dans `assets` ; le déplacer dans `blender` pour garder la source à jour. Généré avec Blender 5.3.
+
+Les matières `armor` et `weapon` prennent leur teinte dans le nuanceur selon le niveau de la Forge. Les pièces propres à un niveau (spallières, pointes, cimier…) sont des parties numérotées 10 à 20, affichées par `gearOf()` dans `src/render/renderer.js`.
 
 Voir [AUDIT.md](AUDIT.md) pour les défauts relevés dans la version d'origine.

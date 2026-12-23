@@ -1,7 +1,7 @@
 // Adversaire : économie, constructions, recherches, défense et vagues d'assaut.
-import { TS, MW, MH, DEF } from '../config.js';
+import { TS, MW, MH, DEF, UPG, CONV } from '../config.js';
 import { G, bmap, tIdx, tileOf } from './state.js';
-import { lvl, costOf, supply, hasBuilt, reqMet, afford, pay, findTree, findMineNear, setOrder, canPlace } from './core.js';
+import { lvl, costOf, supply, hasBuilt, reqMet, afford, pay, findTree, findMineNear, setOrder, canPlace, mkPlan, convRefusal } from './core.js';
 export function aiTick() {
   const A = G.ai,
     C = G.cfg,
@@ -12,8 +12,14 @@ export function aiTick() {
   if (hall) A.home = [hall.tx + 2, hall.ty + 2];
   const workers = B('worker'),
     army = mine.filter((e) => !e.isB && e.kind !== 'worker');
-  const pending = (k) =>
-    B(k).some((b) => !b.done) || workers.some((w) => w.order.t === 'build' && w.order.kind === k && !w.order.b);
+  const plans = G.plans.filter((p) => p.team === 1);
+  const pending = (k) => B(k).some((b) => !b.done) || plans.some((p) => p.kind === k);
+  // Plan ou chantier sans bâtisseur : on y renvoie le paysan disponible le plus proche.
+  for (const b of [...plans, ...mine.filter((e) => e.isB && !e.done)]) {
+    if (workers.some((w) => w.order.t === 'build' && w.order.b === b)) continue;
+    const w = workers.filter((w) => w.order.t !== 'build' && !w.inside).sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y))[0];
+    if (w) setOrder(w, { t: 'build', b });
+  }
   const sp = supply(1);
   let saving = false;
   const want = (k, cond) => {
@@ -28,13 +34,15 @@ export function aiTick() {
   want('forge', t > C.tForge && B('forge').length === 0);
   want('barracks', t > C.t2 && B('barracks').length < 2);
   want('workshop', t > C.tShop && B('workshop').length === 0);
+  want('church', t > C.tShop + 40 && B('church').length === 0 && B('barracks').length > 0);
+  want('academy', t > C.tShop + 150 && B('academy').length === 0 && B('forge').length > 0);
   if (G.res[1][0] > 700 && t > C.t2) want('barracks', B('barracks').length < 3);
   if (!hall && workers.length && !pending('hall')) want('hall', true);
   if (hall && hall.done && !hall.queue.length && workers.length < C.maxW) aiTrain(hall, 'worker');
   const forge = B('forge').find((f) => f.done);
   if (forge && !forge.queue.length && t > C.tForge + 60) {
     for (const k of ['upAtk', 'upArm'])
-      if (lvl(1, k) < Math.min(10, 1 + Math.floor((t - C.tForge) / 120)) && !saving) {
+      if (lvl(1, k) < Math.min(UPG[k].max, 1 + Math.floor((t - C.tForge) / 170)) && !saving) {
         if (aiTrain(forge, k)) break;
       }
   }
@@ -53,6 +61,20 @@ export function aiTick() {
         aiTrain(b, k);
       }
     for (const b of B('workshop')) if (b.done && !b.queue.length && B('catapult').length < 2) aiTrain(b, 'catapult');
+  }
+  // savoir et foi : une recherche à la fois, sans affamer l'armée
+  const rich = G.res[1][0] > 650 && !saving;
+  for (const b of [...B('academy'), ...B('church')])
+    if (b.done && !b.queue.length && rich)
+      for (const k of DEF[b.kind].up)
+        if (!lvl(1, k) && (k !== 'upConv' || (G.diff === 'difficile' && G.res[1][0] > 1500)) && aiTrain(b, k)) break;
+  const monks = B('monk'),
+    ch = B('church').find((b) => b.done && !b.queue.length);
+  if (ch && !saving && army.length >= 8 && monks.length < (G.diff === 'facile' ? 1 : 3)) aiTrain(ch, 'monk');
+  for (const u of monks) {
+    if (u.order.t === 'convert' || convRefusal(u)) continue;
+    const foe = G.ents.find((e) => !e.dead && !e.isB && e.team === 0 && !e.inside && e.kind !== 'worker' && Math.hypot(e.x - u.x, e.y - u.y) < CONV.near * 1.3);
+    if (foe) setOrder(u, { t: 'convert', tgt: foe, p: 0 });
   }
   // affectation des paysans
   const drop = hall || B('depot')[0];
@@ -93,7 +115,7 @@ export function aiTick() {
   // vagues
   for (const id of [...A.att]) {
     const u = G.byId.get(id);
-    if (!u || u.dead) A.att.delete(id);
+    if (!u || u.dead || u.team !== 1) A.att.delete(id);
   }
   if (t >= A.next) {
     const ready = army.filter((u) => !A.att.has(u.id));
@@ -155,7 +177,7 @@ export function aiBuild(kind) {
       (Math.hypot(a.x - spot[0] * TS, a.y - spot[1] * TS) - Math.hypot(b.x - spot[0] * TS, b.y - spot[1] * TS)) / 400,
   );
   pay(1, d.cost);
-  setOrder(ws[0], { t: 'build', kind, tx: spot[0], ty: spot[1], paid: true });
+  setOrder(ws[0], { t: 'build', b: mkPlan(kind, 1, spot[0], spot[1]) });
   return true;
 }
 export function aiSpot(kind) {
@@ -193,7 +215,7 @@ export function aiSpot(kind) {
               ok = false;
               break;
             }
-            if (bmap[tIdx(x, y)]) {
+            if (bmap[tIdx(x, y)] || G.plans.some((p) => p.team === 1 && x >= p.tx && x < p.tx + p.w && y >= p.ty && y < p.ty + p.h)) {
               ok = false;
               break;
             }

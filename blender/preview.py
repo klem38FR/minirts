@@ -46,3 +46,36 @@ def posed(ob, rig, fr, x=0, y=0, rz=0, hide=(), coll=None):
     bmesh.ops.delete(bm, geom=[bm.faces[i] for i, q in enumerate(pt) if q in hide], context='FACES')
     bm.to_mesh(me); bm.free()
     o = bpy.data.objects.new('pv', me); bpy.context.scene.collection.objects.link(o); return o
+
+
+# Niveaux d'équipement : mêmes teintes et mêmes parties que dans le jeu (src/render/shaders.js, renderer.js).
+TIERS = ('Toile', 'Cuir', 'Fer', 'Or', 'Obsidienne', 'Obsidienne et cimier')
+TINT = (('#a8987a', 0, .9), ('#7a4a28', 0, .5), ('#c3c9d0', .9, .28), ('#e6b84a', .95, .25), ('#1c1526', .35, .10), ('#1c1526', .35, .10))
+GEAR = {10: ('a', 1), 11: ('a', 2), 12: ('a', 3), 13: ('a', 4), 14: ('a', 5), 15: ('w', 1), 16: ('w', 2), 17: ('w', 4), 18: ('w', 5)}
+
+
+def tier_material(kind, t):
+    n = f'MR_{kind}_{t}'; m = bpy.data.materials.get(n)
+    if not m:
+        m = bpy.data.materials.new(n); m.use_nodes = True
+        b = next(x for x in m.node_tree.nodes if x.type == 'BSDF_PRINCIPLED'); c, me, ro = ('#5a4a3c', .6, .5) if kind == 'weapon' and t < 2 else TINT[t]
+        b.inputs['Base Color'].default_value = (*[x ** 2.2 for x in hexc(c)], 1); b.inputs['Metallic'].default_value = me; b.inputs['Roughness'].default_value = ro
+    return m
+
+
+def hidden(name, t, team=8):
+    h = {i for i, (_, k) in GEAR.items() if t < k} | {17 - team, 6 if name != 'soldier' else 6}
+    return h | {20 if t >= 2 else 19} | ({7} if name == 'archer' else set())
+
+
+def tiers(ob, rig, name, x=0, y=0, coll=None, rz=25, dx=1.5, clip=0):
+    """Une copie posée par niveau, côte à côte."""
+    out = []
+    for t in range(6):
+        o = posed(ob, rig, rig.clips[clip][2][0], x + t * dx, y, rz, hidden(name, t)); o.name = f'{name} {t} {TIERS[t]}'
+        for i, m in enumerate(o.data.materials):
+            for k in ('armor', 'weapon', 'mail'):
+                if m and m.name == 'MR_' + k: o.data.materials[i] = tier_material('armor' if k == 'mail' else k, t)
+        if coll: coll.objects.link(o); bpy.context.scene.collection.objects.unlink(o)
+        out.append(o)
+    return out

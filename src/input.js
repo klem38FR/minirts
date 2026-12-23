@@ -7,7 +7,7 @@ import { cam, project, ray, groundAt, zoomAt, panCam, clampCam } from './render/
 import { BH } from './render/renderer.js';
 import { groundH } from './render/terrain.js';
 import { $, setSel, refreshUI, hideTip, msg, captureKey, capturing, closeKeys, hooks, coarse } from './ui.js';
-import { sfx, initAudio } from './audio.js';
+import { initAudio } from './audio.js';
 import { normKey, baseKey, globalAction, keyOf, held as mod } from './keys.js';
 
 const cv = $('#view'), mini = $('#mini');
@@ -31,10 +31,10 @@ function pick(sx, sy) {
   if (best) return best;
   const { o, d } = ray(sx, sy);
   bd = 1e9;
-  for (const e of G.ents) {
-    if (e.dead || !e.isB || (foe(e) && !seenBy(e)) || (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)])) continue;
+  for (const e of [...G.ents, ...G.plans]) {
+    if (e.dead || !e.isB || (e.plan && !own(e)) || (foe(e) && !seenBy(e)) || (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)])) continue;
     const g = groundH(e.x / 16, e.y / 16), m = 0.25;
-    const lo = [e.tx * 2 + m, g, e.ty * 2 + m], hi = [(e.tx + e.w) * 2 - m, g + Math.min(BH[e.kind] * 0.72, 6) * (e.done ? 1 : 0.4 + 0.6 * e.prog), (e.ty + e.h) * 2 - m];
+    const lo = [e.tx * 2 + m, g, e.ty * 2 + m], hi = [(e.tx + e.w) * 2 - m, g + Math.min(BH[e.kind] * 0.72, 6) * (e.done ? 1 : e.plan ? 0.5 : 0.4 + 0.6 * e.prog), (e.ty + e.h) * 2 - m];
     let a = 0, b = 1e9;
     for (let i = 0; i < 3; i++) {
       const u = (lo[i] - o[i]) / d[i], v = (hi[i] - o[i]) / d[i];
@@ -224,7 +224,6 @@ export function selectIdle() { const w = cycle(G.ents.filter((e) => !e.dead && o
 export function selectArmy() { const a = G.ents.filter((e) => !e.dead && own(e) && !e.isB && e.kind !== 'worker'); if (!a.length) return msg('Aucune unité militaire.'); setSel(a); }
 /** Bascule entre la vue d'ensemble et la hauteur de tête, derrière l'unité choisie s'il y en a une. */
 export function toggleEye() {
-  sfx('eye');
   if (cam.zoom > 0.92) { const b = eyeBack || { zoom: 0.35, yaw: G.homeYaw }; cam.follow = null; cam.zoom = b.zoom; cam.yaw = b.yaw; cam.look = 0; return; }
   eyeBack = { zoom: cam.zoom, yaw: cam.yaw };
   const u = ownUnits()[0];
@@ -274,10 +273,10 @@ addEventListener('blur', () => held.clear());
 function group(k, set, add) {
   if (set) {
     const s = G.sel.filter((x) => !x.dead && own(x));
-    if (s.length) { G.groups[k] = s; bus.act(); sfx('group'); msg(`Groupe ${k} : ${s.length} élément${s.length > 1 ? 's' : ''}.`); }
+    if (s.length) { G.groups[k] = s; bus.act(); msg(`Groupe ${k} : ${s.length} élément${s.length > 1 ? 's' : ''}.`); }
     return;
   }
-  const g = (G.groups[k] || []).filter((x) => !x.dead);
+  const g = (G.groups[k] || []).filter((x) => !x.dead && own(x));
   if (!g.length) return;
   const t = performance.now();
   if (add) return setSel([...new Set([...G.sel.filter((x) => own(x)), ...g])]);

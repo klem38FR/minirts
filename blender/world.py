@@ -480,6 +480,153 @@ def workshop():
     return m
 
 
+def lancet(m, mt, w=.42, h=1.5, rows=5, seed=0):
+    """Baie en arc brisé garnie d'un vitrail."""
+    keep = m.xf; m.xf = keep @ mt; rn = random.Random(seed); C = ('#c8322a', '#2f62c8', '#e8b23c', '#3a8a4a', '#7a3aa0', '#e8d8a8')
+    yb = h - w * .85; hw = lambda y: w / 2 if y <= yb else w / 2 * math.sqrt(max(0, 1 - ((y - yb) / (h - yb)) ** 1.6))
+    n = rows + 2
+    for j in range(n):
+        y0, y1 = h * j / n, h * (j + 1) / n - .012
+        for i in (0, 1):
+            f = lambda y, e: (-hw(y) if i == 0 else 0) + e * (hw(y))
+            m.prism([(f(y0, .03), y0), (f(y0, .97), y0), (f(y1, .97), y1), (f(y1, .03), y1)], .012, M.Identity(4), mul(C[(i * 3 + j + rn.randrange(3)) % 6], .72), 'glow', var=.2)
+    out = [(-w / 2, 0)] + [(-hw(yb + (h - yb) * k / 7), yb + (h - yb) * k / 7) for k in range(8)] + [(hw(yb + (h - yb) * k / 7), yb + (h - yb) * k / 7) for k in range(7, -1, -1)] + [(w / 2, 0)]
+    m.tube([(x * 1.16, y * 1.03, .05) for x, y in out], .062, 6, ST_L, 'rock'); m.box((0, -.05, .07), (w + .28, .10, .20), ST_L, 'rock', bev=.014)
+    m.box((0, h * .47, .022), (.025, h * .92, .025), '#26282b', 'iron'); m.xf = keep
+
+
+def rose(m, mt, r=.78):
+    """Rosace rayonnante."""
+    keep = m.xf; m.xf = keep @ mt; C = ('#2f62c8', '#c8322a', '#e8b23c', '#3a8a4a')
+    P = lambda q, a: (q * math.cos(a), q * math.sin(a))
+    for q0, q1, k, o in ((.16, .52, 8, 0), (.56, .94, 16, 1)):
+        for i in range(k):
+            a0, a1 = 2 * math.pi * (i + .06) / k, 2 * math.pi * (i + .94) / k; am = (a0 + a1) / 2
+            m.prism([P(r * q0, a0), P(r * q1 * .94, a0), P(r * q1, am), P(r * q1 * .94, a1), P(r * q0, a1)], .014, T(0, 0, .01), mul(C[(i + o) % (4 if o else 2)], .75), 'glow', var=.12)
+    m.cyl((0, 0, .01), (0, 0, .03), r * .13, r * .13, 12, '#e8c860', 'glow')
+    for i in range(8): a = 2 * math.pi * i / 8; m.beam((*P(r * .13, a), .03), (*P(r * .97, a), .03), .045, .05, ST_L, 'rock', up=(0, 0, 1))
+    for q, w in ((.54, .030), (1.0, .075), (1.12, .05)): m.tube([(*P(r * q, i * math.pi / 14), .04) for i in range(29)], w, 6, ST_L, 'rock')
+    m.xf = keep
+
+
+def cross(m, p, h=1.0, col=GOLD, mat='gold', d='x', t=.07):
+    p = V(p); a = V((1, 0, 0)) if d == 'x' else V((0, 1, 0))
+    m.box(p + V((0, 0, h / 2)), (t, t, h), col, mat, bev=t * .2); m.box(p + V((0, 0, h * .68)), tuple(abs(x) * h * .58 + t * (1 - abs(x)) for x in a), col, mat, bev=t * .2)
+
+
+def church():
+    m = MB(29); ground(m, 8, 8, '#8c8064'); W, Z = 4.0, 3.5; y0, y1 = -2.0, 2.35; L = y1 - y0; cy = (y0 + y1) / 2; X = W / 2
+    # nef
+    m.box((0, cy, .25), (W + .34, L + .30, .6), ST_D, 'block', bev=.06); m.box((0, cy, Z / 2 + .2), (W, L, Z - .2), ST, 'block'); m.box((0, cy, Z + .05), (W + .24, L + .2, .18), ST_L, 'rock', bev=.04)
+    roof(m, T(0, cy, Z + .10) @ R('Z', 90), L, W, 3.0, gable=gable_stone(L, W, 3.0), over=.10, eave=.34)
+    for i in range(3):
+        y = y0 + .92 + i * 1.28
+        for s in (1, -1): lancet(m, face(s * X, y, 1.15, 'E' if s > 0 else 'W'), .50, 1.75, 5, i + (s > 0) * 9)
+    # contreforts à ressauts et pinacles
+    for y in (y0 + .22, y0 + 1.55, y0 + 2.84, y1 - .22):
+        for s in (1, -1):
+            m.box((s * (X + .26), y, 1.15), (.56, .40, 2.3), ST_L, 'block', bev=.03); m.box((s * (X + .16), y, 2.65), (.36, .36, .9), ST_L, 'block', bev=.03); m.box((s * (X + .30), y, 2.33), (.52, .44, .12), ST_D, 'rock', R('Y', s * 24), .02)
+            m.box((s * (X + .16), y, 3.42), (.30, .30, .75), ST, 'block', bev=.02); cone_roof(m, (s * (X + .16), y, 3.78), .17, .62, col=ST_L, mat='rock', sides=4, rows=2, over=.06, fin=False); m.sphere((s * (X + .16), y, 4.44), .06, ST_L, 'rock', 8, 6)
+    # abside en cul-de-four
+    m.loft([((0, y1, 0), 1.62, 1.35), ((0, y1, .55), 1.62, 1.35), ((0, y1, .56), 1.5, 1.22), ((0, y1, 2.9), 1.5, 1.22), ((0, y1, 2.92), 1.62, 1.33), ((0, y1, 3.06), 1.62, 1.33)], 18, ST, 'block'); cone_roof(m, (0, y1, 3.04), 1.32, 1.55, seg=18, over=.24, fin=False)
+    for a in (40, 90, 140): c = V((1.5 * math.cos(rad(a)), y1 + 1.22 * math.sin(rad(a)), 1.0)); lancet(m, T(c) @ R('Z', a + 90) @ R('X', 90), .40, 1.45, 4, a)
+    # façade : portail à voussures, rosace, croix
+    door(m, face(0, y0 - .30, .20), 1.15, 2.05); m.box((0, y0 - .14, 1.35), (2.3, .30, 2.5), ST, 'block', bev=.03)
+    m.prism([(-1.30, 0), (1.30, 0), (0, 1.15)], .42, T(0, y0 - .02, 2.58) @ R('X', 90), ST_L, 'block'); cross(m, (0, y0 - .24, 3.70), .55, ST_L, 'rock', t=.09)
+    for k, r in enumerate((.80, .95)):
+        for i in range(9): a = math.pi * (i + .5) / 9; m.box((r * math.cos(a), y0 - .33 + k * .05, .20 + 2.05 - .575 + r * math.sin(a)), (.13, .16, .27), ST_L, 'rock', R('Y', 90 - math.degrees(a)), .02, .06)
+    for s in (1, -1):
+        for x in (.78, .96): m.cyl((s * x, y0 - .36, .2), (s * x, y0 - .36, 1.6), .065, .065, 10, ST_L, 'rock'); m.sphere((s * x, y0 - .36, 1.66), (.10, .10, .08), ST_L, 'rock', 8, 6)
+    for i in range(3): m.box((0, y0 - .52 - i * .24, .19 - i * .065), (2.5 + i * .3, .5, .13), ST_L, 'rock', bev=.025)
+    rose(m, face(0, y0 - .02, 4.55), .72)
+    # clocher sur le flanc gauche de la façade
+    B = 1.02; bx, by, H = -X - .15, y0 + .55, 6.6
+    m.box((bx, by, .3), (2 * B + .3, 2 * B + .3, .7), ST_D, 'block', bev=.06); m.box((bx, by, H / 2 + .2), (2 * B, 2 * B, H - .2), ST, 'block')
+    for sx in (-B, B):
+        for sy in (-B, B): quoins(m, bx + sx, by + sy, .6, H, .36)
+    for z in (2.5, 4.55, 6.55): m.box((bx, by, z), (2 * B + .18, 2 * B + .18, .15), ST_L, 'rock', bev=.03)
+    for d, (x, y) in {'S': (bx, by - B), 'W': (bx - B, by), 'N': (bx, by + B)}.items(): lancet(m, face(x, y, 2.85, d), .36, 1.35, 4, 3)
+    for d, (x, y) in {'S': (bx, by - B), 'W': (bx - B, by), 'E': (bx + B, by), 'N': (bx, by + B)}.items():      # baies du beffroi
+        for q in (-.40, .40):
+            f = face(x, y, 4.80, d); keep = m.xf; m.xf = f; m.box((q, .55, .01), (.44, 1.10, .05), '#0e0c0a', 'matte'); m.cyl((q, 1.08, -.01), (q, 1.08, .035), .22, .22, 14, '#0e0c0a', 'matte')
+            for e in (-.25, .25): m.box((q + e, .55, .05), (.07, 1.10, .10), ST_L, 'rock', bev=.012)
+            m.tube([(q + .25 * math.cos(a), 1.08 + .25 * math.sin(a), .05) for a in [i * math.pi / 8 for i in range(9)]], .045, 6, ST_L, 'rock')
+            for z in (.28, .55, .82): m.box((q, z, .045), (.42, .06, .05), OAK, 'woodx', R('X', 28))
+            m.xf = keep
+    for sx in (-1, 1):
+        for sy in (-1, 1): cone_roof(m, (bx + sx * B * .92, by + sy * B * .92, 6.6), .17, .80, col=ST_L, mat='rock', sides=4, rows=2, over=.06, fin=False)
+    cone_roof(m, (bx, by, 6.62), .98, 4.3, sides=8, over=.10, rows=15, fin=False); m.sphere((bx, by, 10.92), .12, GOLD, 'gold', 10, 7); cross(m, (bx, by, 10.95), 1.15, t=.075)
+    # flèche de croisée, croix de chevet
+    m.box((0, y1 - .9, Z + 2.75), (.55, .55, .9), OAK, 'woodz', bev=.02); cone_roof(m, (0, y1 - .9, Z + 3.15), .36, 1.7, sides=8, over=.10, rows=7, fin=False); cross(m, (0, y1 - .9, Z + 4.80), .55, t=.05)
+    # bannières, cimetière, if
+    banner(m, 1.45, y0, 3.35, 'S', .46, 1.7); banner(m, bx, by - B, 2.45, 'S', .50, 1.35); torch(m, face(1.12, y0 - .3, 1.5)); torch(m, face(-1.12, y0 - .3, 1.5))
+    rn = m.rnd
+    for i, (x, y) in enumerate(((3.0, -.6), (3.45, .15), (2.95, .9), (3.45, 1.6), (3.0, 2.35))):
+        a = rn.uniform(-10, 10); m.sphere((x, y - .42, 0), (.24, .50, .10), '#5e6b38', 'hay', 10, 5)
+        if i % 2: keep = m.xf; m.xf = T(x, y, 0) @ R('Z', a) @ R('X', rn.uniform(-6, 6)); cross(m, (0, 0, -.05), .85, ST_L, 'rock', t=.12); m.xf = keep
+        else: m.prism([(-.22, 0), (.22, 0), (.22, .45), (.14, .60), (0, .66), (-.14, .60), (-.22, .45)], .10, T(x, y + .05, 0) @ R('Z', a) @ R('X', 90), ST_L, 'rock', smooth=False)
+    fence(m, [(2.45, -1.35), (3.8, -1.35), (3.8, 3.1), (2.45, 3.1)], .6, .7)
+    m.cyl((3.1, 3.35, 0), (3.1, 3.35, .8), .10, .08, 8, OAK_D, 'woodz')
+    for i, (z, r) in enumerate(((.8, .62), (1.3, .56), (1.8, .42), (2.25, .24))): m.sphere((3.1, 3.35, z), (r, r, r * 1.05), '#24401f', 'leaf', 10, 7, lambda p, n: p * (1 + .14 * nz(n, 5, i)))
+    x, y = 2.75, -2.55          # puits
+    m.loft([((x, y, 0), .46, .46), ((x, y, .55), .46, .46), ((x, y, .55), .34, .34), ((x, y, .2), .34, .34)], 14, ST, 'block', smooth=False); m.cyl((x, y, .25), (x, y, .28), .34, .34, 14, '#1f3a48', 'eye')
+    for s in (1, -1): m.beam((x + s * .42, y, .5), (x + s * .42, y, 1.45), .08, .08, OAK, 'woodz')
+    m.cyl((x - .5, y, 1.25), (x + .5, y, 1.25), .05, .05, 8, OAK, 'woodx'); roof(m, T(x, y, 1.45), .95, .85, .40, over=.08, eave=.10, row=.16, seg=.34)
+    return m
+
+
+def armillary(m, c, r):
+    """Sphère armillaire dorée sur son pied."""
+    c = V(c)
+    for ax, k in (((0, 0, 1), 1), ((0, 1, 0), 1.0), ((1, 0, 0), .97), ((.40, 0, .92), .93), ((.2, .5, .8), .80)):
+        ax = V(ax).normalized(); u = ax.orthogonal().normalized(); v = ax.cross(u)
+        m.tube([c + (u * math.cos(a) + v * math.sin(a)) * r * k for a in [i * math.pi / 14 for i in range(29)]], r * .038, 6, GOLD, 'gold')
+    m.sphere(c, r * .22, '#4f86d8', 'eye', 12, 9); d = V((.42, 0, .91)).normalized(); m.cyl(c - d * r * 1.25, c + d * r * 1.25, r * .022, r * .022, 6, GOLD, 'gold'); m.cyl(c + d * r * 1.25, c + d * r * 1.42, r * .06, .001, 7, GOLD, 'gold')
+
+
+def academy():
+    m = MB(30); ground(m, 6, 6, '#8d8266'); L, W, Z, cy = 5.2, 2.7, 3.7, 1.25; y0 = cy - W / 2
+    m.box((0, cy, .22), (L + .28, W + .26, .56), ST_D, 'block', bev=.05); m.box((0, cy, Z / 2 + .15), (L, W, Z - .15), ST, 'block'); m.box((0, cy, 2.0), (L + .12, W + .12, .13), ST_L, 'rock', bev=.03); m.box((0, cy, Z + .05), (L + .2, W + .2, .18), ST_L, 'rock', bev=.04)
+    for x in (-L / 2, L / 2):
+        for y in (y0, cy + W / 2): quoins(m, x, y, .45, Z)
+    roof(m, T(0, cy, Z + .10), L, W, 2.1, gable=gable_stone(L, W, 2.1), over=.14, eave=.30)
+    # galerie de cloître à arcades
+    g = y0 - .95; n = 4; step = 1.02; x0 = -2.05
+    m.box((x0 + step * n / 2 - .0, (g + y0) / 2 - .05, .12), (step * n + .4, 1.25, .26), ST_L, 'rock', bev=.03)
+    for i in range(n + 1):
+        x = x0 + i * step; m.cyl((x, g, .25), (x, g, 1.38), .085, .078, 12, ST_L, 'rock'); m.box((x, g, .31), (.26, .26, .13), ST_L, 'rock', bev=.02); m.box((x, g, 1.44), (.27, .27, .13), ST_L, 'rock', bev=.03)
+    for i in range(n):
+        c = x0 + (i + .5) * step; r = step / 2 - .10
+        for k in range(8): a = math.pi * (k + .5) / 8; m.box((c + (r + .06) * math.cos(a), g, 1.50 + (r + .06) * math.sin(a)), (.13, .24, math.pi * r / 8 + .03), ST_L, 'rock', R('Y', -math.degrees(a)), .01, .07)
+        window(m, face(c, y0, .80), .42, .85) if i != 1 else door(m, face(c, y0, .20), .78, 1.6)
+        lancet(m, face(c, y0, 2.35), .36, 1.05, 3, i)
+    m.box((x0 + step * n / 2, g, 2.06), (step * n + .28, .26, .14), ST_L, 'rock', bev=.02)
+    for j in range(5): t = j / 4; m.box((x0 + step * n / 2, g - .10 + (y0 - g + .02) * t, 2.16 + .36 * t), (step * n + .42, .34, .06), SL, 'roof', R('X', 20), var=.1)
+    window(m, face(-L / 2, cy, .95, 'W'), .5, .8); lancet(m, face(-L / 2, cy, 2.35, 'W'), .40, 1.05, 3, 8); window(m, face(-L / 2, cy, Z + .55, 'W'), .42, .66); window(m, face(L / 2, cy + .3, .95, 'E'), .5, .8); lancet(m, face(L / 2, cy + .3, 2.35, 'E'), .40, 1.05, 3, 5)
+    # tour d'astronomie, dôme et sphère armillaire
+    tx, ty, H = 2.05, y0 - .35, 6.0
+    m.loft([((tx, ty, 0), .98, .98), ((tx, ty, .5), .98, .98), ((tx, ty, .55), .86, .86), ((tx, ty, H - .5), .84, .84), ((tx, ty, H - .2), 1.02, 1.02), ((tx, ty, H), 1.02, 1.02)], 20, ST, 'block')
+    for z in (2.0, 3.85): m.loft([((tx, ty, z), .92, .92), ((tx, ty, z + .13), .92, .92)], 20, ST_L, 'rock')
+    for a, z in ((-90, 2.5), (-90, 4.3), (0, 3.2), (-180, 4.5), (0, 4.9)): lancet(m, T(tx + .845 * math.cos(rad(a)), ty + .845 * math.sin(rad(a)), z) @ R('Z', a + 90) @ R('X', 90), .30, .95, 3, int(z * 3))
+    door(m, face(tx, ty - .86, .14), .62, 1.45)
+    for i in range(10): a = 2 * math.pi * i / 10; m.cyl((tx + .94 * math.cos(a), ty + .94 * math.sin(a), H), (tx + .94 * math.cos(a), ty + .94 * math.sin(a), H + .42), .045, .045, 7, ST_L, 'rock')
+    m.tube([(tx + .94 * math.cos(a), ty + .94 * math.sin(a), H + .45) for a in [i * math.pi / 12 for i in range(25)]], .055, 6, ST_L, 'rock')
+    m.loft([((tx, ty, H), .30, .30), ((tx, ty, H + .25), .22, .22), ((tx, ty, H + .75), .09, .09), ((tx, ty, H + .82), .16, .16), ((tx, ty, H + .88), .06, .06)], 12, ST_L, 'rock'); armillary(m, (tx, ty, H + 1.55), .72)
+    # cour : lutrin, globe, livres, bannières
+    x, y = -1.35, -2.0; m.cyl((x, y, 0), (x, y, .95), .06, .05, 8, OAK, 'woodz'); m.box((x, y, .04), (.46, .46, .08), OAK, 'woodx', bev=.02); m.box((x, y - .02, 1.05), (.66, .46, .05), OAK, 'woodx', R('X', 32), .01)
+    for s in (1, -1): m.box((x + s * .155, y - .05, 1.105), (.30, .38, .035), '#efe6cc', 'cloth', R('X', 32) @ R('Y', s * -5), .008)
+    for i in range(6): m.box((x - .15 + (i % 2) * .30, y - .09 - .035 * (i // 2) + .10, 1.13 + .04 * (1 - i // 2)), (.20, .012, .004), '#5a4a3a', 'matte', R('X', 32))
+    x, y = .15, -2.25; m.cyl((x, y, 0), (x, y, .5), .05, .05, 8, OAK, 'woodz')
+    for a in (0, 120, 240): m.beam((x, y, .22), (x + .28 * math.cos(rad(a)), y + .28 * math.sin(rad(a)), 0), .05, .05, OAK, 'woodz')
+    m.sphere((x, y, .84), .31, '#3f73a8', 'cloth', 18, 13, colf=lambda p, n: hexc('#b9a15e') if nz(n, 2.7, 4) > .12 else hexc('#3a6fa6')); m.tube([(x + .36 * math.cos(a), y, .84 + .36 * math.sin(a)) for a in [i * math.pi / 12 for i in range(25)]], .018, 6, GOLD, 'gold')
+    x, y = -2.35, -1.55; m.box((x, y, .36), (.75, .50, .07), OAK, 'woodx', bev=.01)
+    for s in (1, -1): m.box((x + s * .30, y, .17), (.07, .42, .34), OAK, 'woodz', bev=.01)
+    for i, c in enumerate(('#7a2620', '#2f4a7a', '#3f5a32', '#8a6a2a', '#5a2f5a')): m.box((x - .1 + .02 * i, y + .01 * (i % 2), .43 + i * .075), (.36 - .02 * i, .28, .065), c, 'leather', R('Z', i * 13 - 20), .008)
+    banner(m, -2.32, y0, 3.25, 'S', .44, 1.05); banner(m, tx, ty - 1.0, H - .45, 'S', .46, 1.15); torch(m, face(-1.50, y0 - .02, 1.35)) if False else None
+    flag(m, (-2.75, -2.65, 0), .8, .5, 2.6); flag(m, (-L / 2 + .1, cy, Z + 2.1), .85, .52, 1.3); crate(m, 1.05, -2.45, s=.42, a=18); barrel(m, 2.65, 1.1 - 3.6, r=.2, h=.5)
+    return m
+
+
 def nz(p, f, s=0):
     return (math.sin(p.x * f + s) * math.cos(p.y * f * 1.3 + s * 2) + math.sin(p.z * f * 1.1 + p.x * f * .7 + s * 3) + math.cos(p.y * f * .8 - p.z * f + s)) / 3
 
@@ -659,6 +806,14 @@ def arrow():
     m = MB(70); m.cyl((0, .38, 0), (0, -.38, 0), .008, .008, 5, '#cdb47e', 'woody'); m.loft([((0, -.36, 0), .018, .008, (0, -1, 0)), ((0, -.46, 0), .001, .001, (0, -1, 0))], 5, STEEL, 'steel'); fletch(m, V((0, .28, 0)), V((0, 1, 0)), 'root', '#e9e2d0'); return m
 
 
+def fire_arrow():
+    """Trait enflammé : étoupe en feu sous la pointe."""
+    m = arrow(); m.sphere((0, -.33, 0), (.030, .055, .030), '#2a1a10', 'cloth', 8, 6)
+    w = sway(lambda p: (p.y + .34) * 1.6)
+    m.loft([((0, -.42, 0), .012, .012, (0, 1, 0)), ((0, -.34, 0), .070, .070, (0, 1, 0)), ((0, -.18, .02), .055, .055, (0, 1, 0)), ((0, .02, .05), .025, .025, (0, 1, 0)), ((0, .20, .06), .002, .002, (0, 1, 0))], 8, '#ff9a38', 'glow', w)
+    m.loft([((0, -.40, 0), .008, .008, (0, 1, 0)), ((0, -.33, 0), .042, .042, (0, 1, 0)), ((0, -.16, .015), .028, .028, (0, 1, 0)), ((0, -.02, .03), .002, .002, (0, 1, 0))], 7, '#ffe08a', 'glow', w); return m
+
+
 def boulder():
     m = MB(71); m.sphere((0, 0, 0), .125, '#8d877c', 'rock', 12, 9, lambda p, n: p * (1 + .10 * math.sin(n.x * 5 + 1) * math.cos(n.y * 4 + n.z * 6))); return m
 
@@ -667,8 +822,8 @@ def rally():
     m = MB(72); flag(m, (0, 0, 0), .95, .62, 2.4); m.sphere((0, 0, .03), (.24, .24, .09), '#8d877a', 'rock', 10, 6); return m
 
 
-BUILD = {'hall': hall, 'farm': farm, 'barracks': barracks, 'depot': depot, 'tower': tower, 'forge': forge, 'workshop': workshop, 'mine': mine}
+BUILD = {'hall': hall, 'farm': farm, 'barracks': barracks, 'depot': depot, 'tower': tower, 'forge': forge, 'workshop': workshop, 'church': church, 'academy': academy, 'mine': mine}
 PROPS = {'scaf2': lambda: scaffold(2), 'scaf3': lambda: scaffold(3), 'scaf4': lambda: scaffold(4), 'rubble': rubble, 'stump': stump, 'rockA': lambda: rock(3, .5), 'rockB': lambda: rock(8, .3), 'bush': lambda: bush(5),
-         'arrow': arrow, 'boulder': boulder, 'rally': rally, 'grass': lambda: blade_tuft(80), 'grassB': lambda: blade_tuft(81, 11, .5, .15, ('#55722a', '#b3a852')), 'poppy': lambda: blade_tuft(82, 7, .36, .2, flower='#c8322a'), 'bleuet': lambda: blade_tuft(83, 7, .36, .2, flower='#4a68d8')}
+         'arrow': arrow, 'fireArrow': fire_arrow, 'boulder': boulder, 'rally': rally, 'grass': lambda: blade_tuft(80), 'grassB': lambda: blade_tuft(81, 11, .5, .15, ('#55722a', '#b3a852')), 'poppy': lambda: blade_tuft(82, 7, .36, .2, flower='#c8322a'), 'bleuet': lambda: blade_tuft(83, 7, .36, .2, flower='#4a68d8')}
 TREES = {'oak': 90, 'beech': 91, 'pine': 92, 'birch': 93}
 TH = {'oak': 5.0, 'beech': 5.7, 'pine': 6.6, 'birch': 5.3}

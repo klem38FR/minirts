@@ -10,7 +10,7 @@ from mathutils.bvhtree import BVHTree
 # L'ordre de cette liste est partagé avec src/render/shaders.js
 MATS = ['matte', 'skin', 'cloth', 'team', 'herald', 'steel', 'mail', 'leather', 'woodz', 'woodx', 'woody',
         'block', 'rock', 'roof', 'thatch', 'plaster', 'leaf', 'glow', 'gold', 'hay', 'hair', 'coat', 'eye',
-        'flag', 'iron', 'shield']
+        'flag', 'iron', 'shield', 'armor', 'weapon']      # armor et weapon : teintes selon le niveau de la Forge
 MI = {n: i for i, n in enumerate(MATS)}
 BLUE = '#2b4fa8'      # référence des surfaces d'équipe, remplacée par le rouge dans le jeu
 rad = math.radians
@@ -291,7 +291,7 @@ def bake_ao(me, dist, ground, rays):
 
 
 _mats = {}
-ROUGH = {'steel': .32, 'gold': .3, 'mail': .45, 'iron': .55, 'eye': .15, 'skin': .55, 'leather': .6}
+ROUGH = {'steel': .32, 'armor': .32, 'weapon': .3, 'gold': .3, 'mail': .45, 'iron': .55, 'eye': .15, 'skin': .55, 'leather': .6}
 
 
 def material(n):
@@ -306,7 +306,7 @@ def material(n):
     at = nt.nodes.new('ShaderNodeVertexColor'); at.layer_name = 'Col'
     nt.links.new(at.outputs['Color'], bs.inputs['Base Color'])
     bs.inputs['Roughness'].default_value = ROUGH.get(n, .85)
-    if n in ('steel', 'mail', 'gold', 'iron'):
+    if n in ('steel', 'mail', 'gold', 'iron', 'armor', 'weapon'):
         bs.inputs['Metallic'].default_value = .85
     if n == 'glow':
         nt.links.new(at.outputs['Color'], bs.inputs['Emission Color'])
@@ -424,8 +424,11 @@ def lod_copy(ob, ratio):
     return me, gn
 
 
-def pack_mesh(me, groups, bones):
-    """Retourne (sommets, indices, bbox). 24 octets par sommet, voir README."""
+def pack_mesh(me, groups, bones, far=False):
+    """Retourne (sommets, indices, bbox). 24 octets par sommet, voir README.
+
+    far : modèle très simplifié. La décimation y garde des sommets internes à l'ombre : on relève l'occlusion.
+    """
     me.calc_loop_triangles()
     lo = [min(v.co[i] for v in me.vertices) for i in range(3)]
     hi = [max(v.co[i] for v in me.vertices) for i in range(3)]
@@ -453,12 +456,20 @@ def pack_mesh(me, groups, bones):
     q = lambda x: max(-32767, min(32767, round(x * 32767)))
     pc = [struct.pack('<4h', q((v.co.x - ctr[0]) / ext), q((v.co.z - ctr[2]) / ext), q(-(v.co.y - ctr[1]) / ext), 0)
           for v in me.vertices]
-    cc = [bytes(max(0, min(255, round(x * 255))) for x in c.color_srgb) for c in col]
+    lift = (lambda c: (*c[:3], .5 + .5 * c[3])) if far else (lambda c: c)
+    cc = [bytes(max(0, min(255, round(x * 255))) for x in lift(tuple(c.color_srgb))) for c in col]
     seen, vb, ib = {}, bytearray(), []
     for t in me.loop_triangles:
         mat = t.material_index; pt = part[t.polygon_index].value
+        # La décimation laisse des triangles plats et des normales nulles, qui rendraient des pixels noirs.
+        a, b, c = (me.vertices[i].co for i in t.vertices); fn = (b - a).cross(c - a)
+        if fn.length < 1e-10:
+            continue
+        fn.normalize()
         for li, vi in zip(t.loops, t.vertices):
             n = cn[li].vector
+            if n.length < .5:
+                n = fn
             nb = (round(n.x * 127), round(n.z * 127), round(-n.y * 127))
             k = (vi, nb, mat, pt)
             j = seen.get(k)
@@ -485,12 +496,12 @@ class Exporter:
 
     def mesh(self, name, ob, bones=(), lods=(1,)):
         out = []
-        for r in lods:
+        for k, r in enumerate(lods):
             if r >= 1:
                 me, gn = ob.data, [g.name for g in ob.vertex_groups]
             else:
                 me, gn = lod_copy(ob, r)
-            vb, ib, n, ctr, ext = pack_mesh(me, gn, list(bones))
+            vb, ib, n, ctr, ext = pack_mesh(me, gn, list(bones), far=bool(bones) and k == 2)
             base = len(self.vb) // 24
             out.append({'base': base, 'first': len(self.ib) // 4, 'count': len(ib), 'c': [round(x, 5) for x in ctr],
                         's': round(ext, 5), 'nv': n})

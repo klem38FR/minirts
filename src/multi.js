@@ -7,7 +7,6 @@ import { HostSync, hostEvents, applyStart, applySnap, SNAP_EVERY } from './net/s
 import { cleanName } from '../worker/room-core.js';
 import { CODE } from '../worker/code.js';
 import { $, msg, names, esc } from './ui.js';
-import { sfx } from './audio.js';
 import { apm } from './apm.js';
 
 let link = null, sync = null, ev = null, seed = 0, ready = false, ticks = 0, apmT = 0, foeApm = [0, 0], app = null, waitT = null, dropped = false;
@@ -57,19 +56,18 @@ const on = {
     if (playing()) {
       names[1 - ME] = p.name;
       if (link.isHost) resend();
-      wait(null); msg(`${p.name} est de retour.`, 'good'); sfx('join');
+      wait(null); msg(`${p.name} est de retour.`, 'good');
       return;
     }
-    ready = false; sfx('join'); drawLobby();
+    ready = false; drawLobby();
     if (link.isHost) link.send({ k: 'lobby' });
   },
   leave(p) {
     if (playing()) {
-      sfx('leave');
       if (p.wait) wait({ name: p.name || 'L’adversaire' }); else forfeit(p.name);
       return;
     }
-    ready = false; sfx('leave'); drawLobby(p.wait ? `${p.name || 'L’autre joueur'} a perdu sa connexion. Sa place est gardée 2 minutes.` : `${p.name || 'L’autre joueur'} a quitté le salon.`);
+    ready = false; drawLobby(p.wait ? `${p.name || 'L’autre joueur'} a perdu sa connexion. Sa place est gardée 2 minutes.` : `${p.name || 'L’autre joueur'} a quitté le salon.`);
   },
   name(m) { if (playing()) names[m.pid === link.pid ? ME : 1 - ME] = m.name; drawLobby(); },
   host() { drawLobby(); },
@@ -80,7 +78,7 @@ const on = {
 function fromGuest(d) {
   if (d.k === 'c') { if (playing()) exec(1, d.c); }
   else if (d.k === 'p' && playing()) { const by = link.other?.name || 'Joueur 2'; setPause(!!d.on, by); link.send({ k: 'p', on: !!d.on, by }); }
-  else if (d.k === 'ready') { ready = !!d.v; if (ready) sfx('join'); drawLobby(); }
+  else if (d.k === 'ready') { ready = !!d.v; drawLobby(); }
   else if (d.k === 'apm') foeApm = [d.a | 0, d.b | 0];
 }
 function fromHost(d) {
@@ -115,7 +113,7 @@ function setPause(v, by) {
   if (!playing()) return;
   const was = G.paused; G.paused = v; G.pauseBy = by;
   app.pause(v, by);
-  if (was !== v) { sfx(v ? 'pause' : 'resume'); if (!v) msg(`Partie reprise par ${by}.`); }
+  if (was !== v) { if (!v) msg(`Partie reprise par ${by}.`); }
 }
 // ---- attente d'un joueur coupé ----
 function wait(w) {
@@ -154,7 +152,7 @@ function enter(code, resume) {
   showLobby(); lobbyNote('Connexion au salon…');
 }
 function leave() { clearInterval(waitT); $('#ovWait').hidden = true; $('#ovLobby').hidden = true; link?.close(); link = sync = null; ses.set(null); setUrl(null); $('#ovMenu').hidden = false; }
-const fail = (t) => { lobbyNote(t); sfx('err'); };
+const fail = lobbyNote;
 $('#mpNew').addEventListener('click', async () => { $('#mpNew').disabled = true; try { const r = await fetch('/api/rooms', { method: 'POST' }), { code } = await r.json(); if (!CODE.test(code)) throw 0; enter(code); } catch { fail('Impossible de créer le salon. Réessayez dans un instant.'); } $('#mpNew').disabled = false; });
 async function join() {
   let v = $('#mpCode').value.toUpperCase().replace(/[^A-Z]/g, ''); v = `${v.slice(0, 3)}-${v.slice(3)}`;

@@ -13,7 +13,7 @@ for q in (lib, chars, world, preview):
     importlib.reload(q)
 from lib import *
 
-LOD_CHAR, LOD_BUILD = (1, .30, .085), (1, .5)
+LOD_CHAR, LOD_BUILD = (1, .30, .11), (1, .5)
 
 
 def collection(n):
@@ -30,6 +30,9 @@ def main(out=HERE, actions=True, blend=True):
         arm = rig.to_armature(cc); arm.name = n + '_squelette'; ob.parent = arm
         ob.modifiers.new('Squelette', 'ARMATURE').object = arm
         rep[n] = ex.mesh(n, ob, rig.order, LOD_CHAR); ex.rig(rig); rigs.append(rig); arm.location.x = i * 3.2
+    ce = collection('Niveaux de la Forge')
+    for j, (n, r) in enumerate(zip(chars.ALL, list(rigs))):
+        if n in ('soldier', 'archer', 'knight'): preview.tiers(bpy.data.objects[n], r, n, 0, -20 - j * 3.5, ce, dx=2.2)
     x = 0
     for n, f in world.BUILD.items():
         ob = f().to_object(n, cb, rays=20); rep[n] = ex.mesh(n, ob, (), (1,) if n == 'mine' else LOD_BUILD); ob.location = (x, 14, 0); x += 9

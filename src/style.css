@@ -224,7 +224,7 @@ button:focus-visible {
 }
 #cmds {
   display: grid;
-  grid-template-columns: repeat(3, 54px);
+  grid-template-columns: repeat(4, 54px);
   grid-auto-rows: 54px;
   gap: 5px;
   align-content: start;
@@ -846,3 +846,4 @@ i.bl { background: #2b4fa8; } i.rd { background: #a82a22; }
 .vol input { accent-color: var(--brass); width: 100%; min-height: 28px; }
 @media (max-width: 600px) { #miniBox { grid-area: mini; } #panel #apm { display: none; } #bRotL, #bRotR { width: 26px; height: 26px; } }
 @media (orientation: landscape) and (max-height: 520px) { #miniBox { grid-area: auto; justify-self: center; width: 100%; max-width: 150px; } }
+@media (min-width: 601px) and (min-height: 521px) { .cmd.line { grid-column: 1; } }

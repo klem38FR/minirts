@@ -10,6 +10,7 @@ export function step(dt = STEP) {
   G.time += dt;
   G.tick++;
   resetPathBudget(18);
+  for (const e of G.ents) if (e.cv) e.cv = 0;
   rebuildGrid();
   // Départ tournant : le budget de recherche de chemin ne profite pas toujours aux mêmes unités.
   const E = G.ents,
@@ -89,7 +90,9 @@ export function newState(diff, state, mp = false) {
     paused: false,
     box: null,
     groups: {},
+    plans: [],
     alertT: [-99, -99],
+    hurtT: [-99, -99],
     mp,
     remote: false,
     wait: null,
