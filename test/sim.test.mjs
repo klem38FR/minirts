@@ -69,10 +69,25 @@ test('annuler un chantier rend 75 % et libère le terrain', () => {
 test('la formation respecte coût et ravitaillement', () => {
   createGame('normal', 42);
   const h = own('hall');
-  for (let i = 0; i < 6; i++) queueAt(h, 'worker');
-  assert.equal(h[0].queue.length, 2); assert.equal(G.res[0][0], 400);
-  run(20);
-  assert.equal(own('worker').length, 6);
+  assert.deepEqual(core.supply(0), { cap: 10, used: 4 }); assert.deepEqual(core.supply(1), { cap: 10, used: 4 });
+  for (let i = 0; i < 5; i++) queueAt(h, 'worker');
+  assert.equal(h[0].queue.length, 5); assert.equal(G.res[0][0], 250);
+  while (h[0].queue.length === 5) step();
+  queueAt(h, 'worker'); assert.equal(h[0].queue.length, 5);
+  while (h[0].queue.length === 5) step();
+  queueAt(h, 'worker'); // 10 sur 10 : refusé
+  assert.equal(h[0].queue.length, 4); assert.equal(G.res[0][0], 200);
+  run(70);
+  assert.equal(own('worker').length, 10);
+});
+test('les paysans de départ sont alignés devant l’hôtel de ville, des deux côtés', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    createGame('normal', seed);
+    for (const team of [0, 1]) {
+      const s = team ? -1 : 1, h = G.ents.find((e) => e.team === team && e.kind === 'hall'), w = G.ents.filter((e) => e.team === team && e.kind === 'worker');
+      assert.deepEqual(w.map((u) => [(s * (u.x - h.x)) / TS, Math.round((s * (u.y - h.y) * 10) / TS) / 10]), [[-1.5, 3.1], [-0.5, 3.1], [0.5, 3.1], [1.5, 3.1]]);
+    }
+  }
 });
 test('la grille spatiale trouve le même ennemi qu’un balayage complet', () => {
   createGame('normal', 7);

@@ -1,6 +1,6 @@
 // Boucle de simulation à pas fixe, création de partie, conditions de victoire.
 import { TS, DIFF } from '../config.js';
-import { G, setG, bus, EXPL, VIS } from './state.js';
+import { G, setG, bus, EXPL, VIS, tileOf } from './state.js';
 import { genMap } from './map.js';
 import { nearestFree, resetPathBudget } from './path.js';
 import { mkUnit, mkBuilding, updUnit, updBuilding, updProj, separate, updVis, rebuildGrid } from './core.js';
@@ -124,9 +124,15 @@ export function setupWorld(seed) {
     [h1, 1],
   ])
     for (let i = 0; i < 4; i++) {
-      const f = nearestFree(h.tx + (team ? -1 : 4) + (i >> 1), h.ty + (team ? 4 : -1)) || nearestFree(h.tx, h.ty + 4);
-      const u = mkUnit('worker', team, (f[0] + 0.5) * TS, (f[1] + 0.5) * TS);
-      u.x += (i % 2) * 4;
+      // Alignés au pied de l'hôtel de ville, face au joueur : au sud pour le bleu, au nord pour le
+      // rouge, dont la vue de départ est tournée d'un demi-tour.
+      const s = team ? -1 : 1,
+        x = h.x + s * (i - 1.5) * TS,
+        y = h.y + s * 3.1 * TS,
+        f = nearestFree(tileOf(x), tileOf(y)),
+        ok = f[0] === tileOf(x) && f[1] === tileOf(y);
+      const u = mkUnit('worker', team, ok ? x : (f[0] + 0.5) * TS, ok ? y : (f[1] + 0.5) * TS);
+      u.dir = (s * Math.PI) / 2;
     }
   return h0;
 }

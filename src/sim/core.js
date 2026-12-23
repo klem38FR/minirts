@@ -1,5 +1,5 @@
 // Règles du jeu : ordres, combat, construction, séparation, visibilité.
-import { TS, MW, MH, NT, GRASS, TREE, DEF, UPG, BARM, B_ARM } from '../config.js';
+import { TS, MW, MH, NT, GRASS, TREE, DEF, UPG, BARM, B_ARM, BASE_SUPPLY } from '../config.js';
 import { G, bus, terrain, wood, bmap, stump, VIS, EXPL, ME, clamp, tIdx, tileOf } from './state.js';
 import {
   passable,
@@ -181,7 +181,7 @@ export function atkOf(u, t) {
   return (d.atk || 0) + (!u.isB ? lvl(u.team, 'upAtk') : 0) + (t && d.bonus && d.bonus === t.kind ? 1 : 0);
 }
 export function supply(team) {
-  let cap = 0,
+  let cap = BASE_SUPPLY,
     used = 0;
   for (const e of G.ents) {
     if (e.dead || e.team !== team) continue;
@@ -760,8 +760,10 @@ export function updBuilding(b, dt) {
   if ((b.kind === 'forge' || b.queue.length) && Math.random() < dt * 2.5) bus.fx('smoke', b.x, b.y, b);
 }
 export function spawnFrom(b, k) {
-  const rx = b.rally ? b.rally.x : b.x + TS * 2,
-    ry = b.rally ? b.rally.y : b.y + TS * 3;
+  // Sans point de ralliement, on sort du côté que le joueur a sous les yeux.
+  const s = b.team ? -1 : 1,
+    rx = b.rally ? b.rally.x : b.x + s * TS * 2,
+    ry = b.rally ? b.rally.y : b.y + s * TS * 3;
   let best = null,
     bd = 1e9;
   for (let r = 1; r <= 4 && !best; r++)

@@ -112,7 +112,7 @@ export const DEF = {
     cost: [400, 250],
     time: 60,
     sight: 7,
-    supply: 6,
+    supply: 5,
     drop: 1,
     train: ['worker'],
     key: 'H',
@@ -238,6 +238,8 @@ export const UPG = {
     desc: '+10 % de bois transporté par voyage, par niveau (cumulatif).',
   },
 };
+/** Population permise sans aucun bâtiment ; l'hôtel de ville et les fermes s'y ajoutent. */
+export const BASE_SUPPLY = 5;
 export const BUILDABLE = ['hall', 'farm', 'barracks', 'depot', 'tower', 'forge', 'workshop'];
 export const B_ARM = { tower: 80 };
 export const BARM = 60;
