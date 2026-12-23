@@ -1,0 +1,13 @@
+{
+  "name": "minirts",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Terres de Braise : stratégie en temps réel médiévale en 3D",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "dev": "node tools/build.mjs --dev",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}
