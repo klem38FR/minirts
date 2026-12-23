@@ -1,48 +1,35 @@
-// Ordres du joueur. Les fonctions reçoivent des positions monde ; le choix à l'écran est fait par l'interface.
-import { TS, MW, TREE, DEF, UPG } from '../config.js';
-import { G, bus, terrain, expl, tIdx, tileOf } from './state.js';
+// Ordres des joueurs. L'interface fabrique des commandes en données simples ; exec() les vérifie et les applique.
+// En partie à deux, l'invité envoie ses commandes à l'hôte : exec() ne fait confiance à aucun champ reçu.
+import { TS, MW, MH, TREE, DEF, UPG, BUILDABLE } from '../config.js';
+import { G, bus, terrain, EXPL, ME, tIdx, tileOf } from './state.js';
 import { passable, nearestFree } from './path.js';
-import { lvl, costOf, supply, reqMet, afford, pay, refund, lackMsg, findTree, setOrder, issue, canPlace, freeB } from './core.js';
-export function ownUnits() {
-  return G.sel.filter((e) => !e.dead && e.team === 0 && !e.isB);
-}
-export function ownBlds() {
-  return G.sel.filter((e) => !e.dead && e.team === 0 && e.isB);
-}
+import { lvl, costOf, supply, reqMet, afford, pay, refund, lackMsg, findTree, setOrder, clearQ, issue, canPlace, freeB, seeEnt, seenBy } from './core.js';
+
+const MAXQ = 40; // ordres enchaînés par unité
+export const ownUnits = () => G.sel.filter((e) => !e.dead && e.team === ME && !e.isB);
+export const ownBlds = () => G.sel.filter((e) => !e.dead && e.team === ME && e.isB);
+
 export function formation(wx, wy, n) {
-  let s = nearestFree(tileOf(wx), tileOf(wy), 10);
+  const s = nearestFree(tileOf(wx), tileOf(wy), 10);
   if (!s) return [];
   if (n === 1 && passable(tileOf(wx), tileOf(wy))) return [[wx, wy]];
-  const out = [],
-    seen = new Set([tIdx(s[0], s[1])]),
-    q = [s];
+  const out = [], seen = new Set([tIdx(s[0], s[1])]), q = [s];
   while (q.length && out.length < n) {
     const [x, y] = q.shift();
     out.push([(x + 0.5) * TS, (y + 0.5) * TS]);
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const nx = x + dx,
-        ny = y + dy,
-        i = tIdx(nx, ny);
-      if (!seen.has(i) && passable(nx, ny)) {
-        seen.add(i);
-        q.push([nx, ny]);
-      }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy, i = tIdx(nx, ny);
+      if (!seen.has(i) && passable(nx, ny)) { seen.add(i); q.push([nx, ny]); }
     }
   }
   return out;
 }
+/** Point visé par un ordre et sa couleur, pour le tracé des files d'ordres. */
 export function ordPt(o) {
   if (!o) return null;
   if (o.t === 'move' || o.t === 'amove') return [o.x, o.y, o.t === 'amove' ? '#e45f4c' : '#78d08a'];
   if (o.t === 'build') {
-    const d = DEF[o.kind || o.b.kind],
-      tx = o.b ? o.b.tx : o.tx,
-      ty = o.b ? o.b.ty : o.ty;
+    const d = DEF[o.kind || o.b.kind], tx = o.b ? o.b.tx : o.tx, ty = o.b ? o.b.ty : o.ty;
     return [(tx + d.w / 2) * TS, (ty + d.h / 2) * TS, '#d3a748'];
   }
   if (o.t === 'gather') {
@@ -53,194 +40,204 @@ export function ordPt(o) {
   if (o.t === 'attack' && o.tgt && !o.tgt.dead) return [o.tgt.x, o.tgt.y, '#e45f4c'];
   return null;
 }
-export function lastPos(u, sh) {
-  if (sh && u.oq.length) {
-    const p = ordPt(u.oq[u.oq.length - 1]);
-    if (p) return p;
-  }
-  return [u.x, u.y];
+const give = (u, o, sh) => { if (!sh || u.oq.length < MAXQ) issue(u, o, sh); };
+function lastPos(u, sh) {
+  const p = sh && u.oq.length ? ordPt(u.oq[u.oq.length - 1]) : null;
+  return p || [u.x, u.y];
 }
-export function cmdMove(units, wx, wy, amove, sh) {
-  const spots = formation(wx, wy, units.length);
-  const left = [...units];
-  for (const s of spots) {
+function cmdMove(units, wx, wy, amove, sh) {
+  const t = amove ? 'amove' : 'move', left = [...units];
+  for (const s of formation(wx, wy, units.length)) {
     if (!left.length) break;
-    let bi = 0,
-      bd = 1e9;
-    left.forEach((u, i) => {
-      const p = lastPos(u, sh);
-      const d = Math.hypot(p[0] - s[0], p[1] - s[1]);
-      if (d < bd) {
-        bd = d;
-        bi = i;
-      }
-    });
-    const u = left.splice(bi, 1)[0];
-    issue(u, amove ? { t: 'amove', x: s[0], y: s[1] } : { t: 'move', x: s[0], y: s[1] }, sh);
+    let bi = 0, bd = 1e9;
+    left.forEach((u, i) => { const p = lastPos(u, sh), d = Math.hypot(p[0] - s[0], p[1] - s[1]); if (d < bd) { bd = d; bi = i; } });
+    give(left.splice(bi, 1)[0], { t, x: s[0], y: s[1] }, sh);
   }
-  for (const u of left) issue(u, amove ? { t: 'amove', x: wx, y: wy } : { t: 'move', x: wx, y: wy }, sh);
+  for (const u of left) give(u, { t, x: wx, y: wy }, sh);
 }
-export function treeAt(wx, wy) {
-  const x = tileOf(wx),
-    y = tileOf(wy),
-    i = tIdx(x, y);
-  return terrain[i] === TREE && expl[i] ? i : null;
+export function treeAt(wx, wy, team = ME) {
+  const i = tIdx(tileOf(wx), tileOf(wy));
+  return terrain[i] === TREE && EXPL[team][i] ? i : null;
 }
-export function cmdGather(ws, mine, tree, sh) {
-  const ex = new Set();
+function cmdGather(ws, mine, tree, sh) {
+  const ex = new Set(), open = (t) => { const x = t % MW, y = (t / MW) | 0; return passable(x + 1, y) || passable(x - 1, y) || passable(x, y + 1) || passable(x, y - 1); };
   for (const u of ws) {
-    if (mine) issue(u, { t: 'gather', mine, ph: u.carry && u.carry.t === 'g' ? 'ret' : 'go' }, sh);
-    else {
-      let t = tree;
-      if (
-        ex.has(t) ||
-        !(
-          passable((t % MW) + 1, (t / MW) | 0) ||
-          passable((t % MW) - 1, (t / MW) | 0) ||
-          passable(t % MW, ((t / MW) | 0) + 1) ||
-          passable(t % MW, ((t / MW) | 0) - 1)
-        )
-      ) {
-        const n = findTree(t % MW, (t / MW) | 0, 6, ex);
-        if (n != null) t = n;
+    if (mine) { give(u, { t: 'gather', mine, ph: u.carry && u.carry.t === 'g' ? 'ret' : 'go' }, sh); continue; }
+    let t = tree;
+    if (ex.has(t) || !open(t)) { const n = findTree(t % MW, (t / MW) | 0, 6, ex); if (n != null) t = n; }
+    ex.add(t);
+    give(u, { t: 'gather', tree: t, ph: u.carry && u.carry.t === 'w' ? 'ret' : 'go' }, sh);
+  }
+}
+
+// ---- exécution, chez celui qui fait foi ----
+const num = (v, max) => (Number.isFinite(v) ? Math.max(1, Math.min(max - 1, v)) : null);
+const tell = (team, t) => { bus.msg(t, 'bad', team); return false; };
+/** Applique une commande au nom d'un camp. Renvoie false si elle est refusée. */
+export function exec(team, c) {
+  if (!c || typeof c !== 'object' || G.state !== 'play' || G.paused) return false;
+  const mine = (ids, isB) => (Array.isArray(ids) ? [...new Set(ids.slice(0, 220))] : []).map((i) => G.byId.get(i)).filter((e) => e && !e.dead && e.team === team && e.isB === isB);
+  const us = mine(c.u, false), bs = mine(c.b, true), sh = c.q === true, x = num(c.x, MW * TS), y = num(c.y, MH * TS);
+  let e = G.byId.get(c.e) || null;
+  // Une cible invisible pour ce camp est traitée comme absente.
+  if (e && (e.dead || (e.team === 1 - team && !(e.isB ? seenBy(e, team) : seeEnt(e, team))))) e = null;
+  const foe = e && e.team === 1 - team, workers = us.filter((u) => u.kind === 'worker');
+  switch (c.k) {
+    case 'smart': {
+      if (!us.length || x == null || y == null) return false;
+      const rest = () => { const f = us.filter((u) => u.kind !== 'worker'); if (f.length) cmdMove(f, x, y, false, sh); };
+      if (foe) { us.forEach((u) => give(u, { t: 'attack', tgt: e }, sh)); return true; }
+      const tr = treeAt(x, y, team);
+      if (workers.length) {
+        if (e && e.kind === 'mine') { cmdGather(workers, e, null, sh); rest(); return true; }
+        if (tr != null) { cmdGather(workers, null, tr, sh); rest(); return true; }
+        if (e && e.team === team && e.isB && !e.done) { workers.forEach((u) => give(u, { t: 'build', b: e, kind: e.kind }, sh)); rest(); return true; }
+        const full = workers.filter((u) => u.carry);
+        if (e && e.team === team && e.isB && e.done && DEF[e.kind].drop && full.length) { full.forEach((u) => give(u, { t: 'gather', ph: 'ret', drop: e }, sh)); return true; }
       }
-      ex.add(t);
-      issue(u, { t: 'gather', tree: t, ph: u.carry && u.carry.t === 'w' ? 'ret' : 'go' }, sh);
+      cmdMove(us, x, y, false, sh);
+      return true;
     }
+    case 'move': case 'amove':
+      if (!us.length || x == null || y == null) return false;
+      if (c.k === 'amove' && foe) us.forEach((u) => give(u, { t: 'attack', tgt: e }, sh)); else cmdMove(us, x, y, c.k === 'amove', sh);
+      return true;
+    case 'gather': {
+      if (!workers.length || x == null || y == null) return false;
+      const tr = treeAt(x, y, team);
+      if (e && e.kind === 'mine') cmdGather(workers, e, null, sh); else if (tr != null) cmdGather(workers, null, tr, sh); else return false;
+      return true;
+    }
+    case 'stop': case 'hold': us.forEach((u) => { clearQ(u); setOrder(u, { t: c.k === 'stop' ? 'idle' : 'hold' }); }); return us.length > 0;
+    case 'ret': us.filter((u) => u.carry).forEach((u) => give(u, { t: 'gather', ph: 'ret' }, sh)); return true;
+    case 'build': {
+      const k = c.kind, w = workers[0];
+      if (!w || !BUILDABLE.includes(k) || !Number.isInteger(c.tx) || !Number.isInteger(c.ty) || (sh && w.oq.length >= MAXQ)) return false;
+      if (!reqMet(team, k)) return tell(team, `Nécessite : ${DEF[DEF[k].req].name}.`);
+      if (!placeOk(k, c.tx, c.ty, team)) return tell(team, 'Emplacement impossible ici.');
+      if (!afford(team, DEF[k].cost)) return tell(team, lackMsg(DEF[k].cost, team));
+      pay(team, DEF[k].cost);
+      issue(w, { t: 'build', kind: k, tx: c.tx, ty: c.ty, paid: true }, sh);
+      return true;
+    }
+    case 'train': {
+      const k = c.what, b = bs.filter((b) => b.done && ((DEF[b.kind].train || []).includes(k) || (DEF[b.kind].up || []).includes(k))).sort((p, q) => p.queue.length - q.queue.length)[0];
+      if (!b) return false;
+      const why = trainRefusal(team, b, k);
+      if (why) return why === true ? false : tell(team, why);
+      pay(team, costOf(team, k));
+      b.queue.push(k);
+      return true;
+    }
+    case 'unq': {
+      const b = bs[0];
+      if (!b || !b.queue.length) return false;
+      refund(team, costOf(team, b.queue.pop()));
+      if (!b.queue.length) b.qp = 0;
+      return true;
+    }
+    case 'cancel': {
+      const b = bs[0];
+      if (!b || b.done) return false;
+      refund(team, DEF[b.kind].cost, 0.75);
+      for (const u of G.ents) if (!u.dead && !u.isB && u.order.t === 'build' && u.order.b === b) setOrder(u, { t: 'idle' });
+      b.dead = true;
+      freeB(b);
+      bus.msg('Construction annulée (75 % remboursés).', '', team);
+      return true;
+    }
+    case 'rally':
+      if (x == null || y == null) return false;
+      for (const b of bs) if (b.done && DEF[b.kind].train) b.rally = { x, y, mine: e && e.kind === 'mine' ? e : null, tree: treeAt(x, y, team) };
+      return true;
   }
+  return false;
 }
-export function smart(units, wx, wy, sh, e) {
-  sh = !!(sh || G.shiftLock);
-  const ws = units.filter((u) => u.kind === 'worker'),
-    fs = units.filter((u) => u.kind !== 'worker');
-  if (e && e.team === 1) {
-    units.forEach((u) => issue(u, { t: 'attack', tgt: e }, sh));
-    mark(wx, wy, '#e45f4c');
-    bus.sfx('cmd');
-    return;
-  }
-  if (e && e.kind === 'mine' && ws.length) {
-    cmdGather(ws, e, null, sh);
-    if (fs.length) cmdMove(fs, wx, wy, false, sh);
-    mark(wx, wy, '#efc94c');
-    bus.sfx('cmd');
-    return;
-  }
-  const tr = treeAt(wx, wy);
-  if (tr != null && ws.length) {
-    cmdGather(ws, null, tr, sh);
-    if (fs.length) cmdMove(fs, wx, wy, false, sh);
-    mark(wx, wy, '#b07a45');
-    bus.sfx('cmd');
-    return;
-  }
-  if (e && e.team === 0 && e.isB && !e.done && ws.length) {
-    ws.forEach((u) => issue(u, { t: 'build', b: e, kind: e.kind }, sh));
-    if (fs.length) cmdMove(fs, wx, wy, false, sh);
-    mark(wx, wy, '#d3a748');
-    bus.sfx('cmd');
-    return;
-  }
-  if (e && e.team === 0 && e.isB && e.done && DEF[e.kind].drop && ws.some((u) => u.carry)) {
-    ws.filter((u) => u.carry).forEach((u) => issue(u, { t: 'gather', ph: 'ret', drop: e }, sh));
-    mark(wx, wy, '#d3a748');
-    bus.sfx('cmd');
-    return;
-  }
-  cmdMove(units, wx, wy, false, sh);
-  mark(wx, wy, '#78d08a');
-  bus.sfx('cmd');
+/** Raison d'un refus de formation ou de recherche (texte, true = refus muet), sinon null. */
+export function trainRefusal(team, b, k) {
+  if (UPG[k] && (researching(team, k) || lvl(team, k) >= UPG[k].max)) return true;
+  if (!reqMet(team, k)) return `Nécessite : ${DEF[(DEF[k] || UPG[k]).req].name}.`;
+  if (b.queue.length >= 5) return 'File d’attente pleine (5 maximum).';
+  if (!afford(team, costOf(team, k))) return lackMsg(costOf(team, k), team);
+  if (DEF[k]) { const s = supply(team); if (s.used + DEF[k].sup > s.cap) return s.cap >= 100 ? 'Ravitaillement maximum atteint.' : 'Ravitaillement insuffisant : construisez une ferme.'; }
+  return null;
 }
-export function setRally(wx, wy, e) {
-  const tr = treeAt(wx, wy);
-  for (const b of ownBlds())
-    if (b.done && DEF[b.kind].train) b.rally = { x: wx, y: wy, mine: e && e.kind === 'mine' ? e : null, tree: tr };
-  mark(wx, wy, '#d3a748');
-  bus.sfx('cmd');
+export const researching = (team, k) => G.ents.some((e) => !e.dead && e.team === team && e.isB && e.queue.includes(k));
+
+// ---- côté joueur : fabrique les commandes, donne le retour immédiat (marque, son) ----
+export function mark(x, y, c) { G.marks.push({ x, y, c, t: 0.6 }); }
+const ids = (l) => l.map((e) => e.id);
+function send(c) {
+  bus.act();
+  if (G.remote) bus.send(c); else exec(ME, c);
 }
-export function mark(x, y, c) {
-  G.marks.push({ x, y, c, t: 0.6 });
+/** Son d'un ordre : dit ce qui a été ordonné et à qui. */
+const voice = (what, l) => bus.sfx('o.' + what, l.find((u) => u.kind !== 'worker')?.kind || l[0]?.kind);
+export function smart(units, x, y, sh, e) {
+  const q = !!(sh || G.shiftLock), w = units.some((u) => u.kind === 'worker'), c = { k: 'smart', u: ids(units), x, y, q, e: e?.id };
+  let col = '#78d08a', what = 'move';
+  if (e && e.team === 1 - ME) (col = '#e45f4c'), (what = 'attack');
+  else if (w && e && e.kind === 'mine') (col = '#efc94c'), (what = 'gold');
+  else if (w && treeAt(x, y) != null) (col = '#b07a45'), (what = 'wood');
+  else if (w && e && e.team === ME && e.isB && !e.done) (col = '#d3a748'), (what = 'build');
+  else if (w && e && e.team === ME && e.isB && DEF[e.kind].drop && units.some((u) => u.carry)) (col = '#d3a748'), (what = 'ret');
+  mark(x, y, col);
+  voice(what, units);
+  send(c);
 }
-export function doTarget(wx, wy, sh, e) {
-  sh = !!(sh || G.shiftLock);
-  const m = G.mode;
+export function setRally(x, y, e) {
+  mark(x, y, '#d3a748');
+  bus.sfx('o.rally');
+  send({ k: 'rally', b: ids(ownBlds()), x, y, e: e?.id });
+}
+export function doTarget(x, y, sh, e) {
+  const m = G.mode, us = ownUnits(), q = !!(sh || G.shiftLock), c = { u: ids(us), x, y, q, e: e?.id };
   G.mode = null;
+  if (m.cmd === 'amove') { mark(x, y, '#e45f4c'); voice('attack', us); send({ k: 'amove', ...c }); }
+  else if (m.cmd === 'move') { mark(x, y, '#78d08a'); voice('move', us); send({ k: 'move', ...c }); }
+  else if (m.cmd === 'gather') {
+    const g = e && e.kind === 'mine';
+    if (g || treeAt(x, y) != null) { mark(x, y, g ? '#efc94c' : '#b07a45'); voice(g ? 'gold' : 'wood', us); send({ k: 'gather', ...c }); }
+    else { bus.msg('Choisissez une mine d’or ou un arbre.', 'bad', ME); bus.sfx('err'); }
+  } else if (m.cmd === 'rally') setRally(x, y, e);
+  bus.ui(true);
+}
+export function simple(k) {
   const us = ownUnits();
-  if (m.cmd === 'amove') {
-    if (e && e.team === 1) {
-      us.forEach((u) => issue(u, { t: 'attack', tgt: e }, sh));
-    } else cmdMove(us, wx, wy, true, sh);
-    mark(wx, wy, '#e45f4c');
-    bus.sfx('cmd');
-  } else if (m.cmd === 'move') {
-    cmdMove(us, wx, wy, false, sh);
-    mark(wx, wy, '#78d08a');
-    bus.sfx('cmd');
-  } else if (m.cmd === 'gather') {
-    const tr = treeAt(wx, wy),
-      ws = us.filter((u) => u.kind === 'worker');
-    if (e && e.kind === 'mine') cmdGather(ws, e, null, sh);
-    else if (tr != null) cmdGather(ws, null, tr, sh);
-    else {
-      bus.msg('Choisissez une mine d’or ou un arbre.', 'bad');
-      bus.sfx('err');
-    }
-  } else if (m.cmd === 'rally') setRally(wx, wy, e);
+  if (!us.length) return;
+  voice(k, us);
+  send({ k, u: ids(us), q: G.shiftLock });
   bus.ui(true);
 }
-export function startTarget(cmd) {
-  G.mode = { t: 'target', cmd };
-  bus.ui(true);
-}
-export function cancelMode() {
-  G.mode = null;
-  bus.ui(true);
-}
+export function startTarget(cmd) { G.mode = { t: 'target', cmd }; bus.sfx('aim'); bus.ui(true); }
+export function cancelMode() { G.mode = null; bus.ui(true); }
+const refuse = (t) => { bus.msg(t, 'bad', ME); bus.sfx('err'); };
 export function startPlace(k, wx, wy) {
-  if (!reqMet(0, k)) {
-    bus.msg(`Nécessite : ${DEF[DEF[k].req].name}.`, 'bad');
-    bus.sfx('err');
-    return;
-  }
-  if (!afford(0, DEF[k].cost)) {
-    bus.msg(lackMsg(DEF[k].cost), 'bad');
-    bus.sfx('err');
-    return;
-  }
+  if (!reqMet(ME, k)) return refuse(`Nécessite : ${DEF[DEF[k].req].name}.`);
+  if (!afford(ME, DEF[k].cost)) return refuse(lackMsg(DEF[k].cost));
   G.mode = { t: 'place', kind: k, tx: 0, ty: 0, ok: false };
+  bus.sfx('plan');
   moveGhost(wx, wy);
   const m = G.mode;
-  if (!m.ok) {
+  if (!m.ok)
     outer: for (let r = 1; r <= 10; r++)
       for (let dy = -r; dy <= r; dy++)
         for (let dx = -r; dx <= r; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (placeOk(k, m.tx + dx, m.ty + dy)) {
-            m.tx += dx;
-            m.ty += dy;
-            m.ok = true;
-            break outer;
-          }
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || !placeOk(k, m.tx + dx, m.ty + dy)) continue;
+          m.tx += dx; m.ty += dy; m.ok = true;
+          break outer;
         }
-  }
   bus.ui(true);
 }
-export function pendingBuilds() {
+export function pendingBuilds(team = ME) {
   const out = [];
-  for (const e of G.ents) {
-    if (e.dead || e.team !== 0 || e.isB) continue;
-    for (const o of [e.order, ...e.oq]) if (o.t === 'build' && !o.b && o.kind) out.push(o);
-  }
+  for (const e of G.ents) if (!e.dead && e.team === team && !e.isB) for (const o of [e.order, ...e.oq]) if (o.t === 'build' && !o.b && o.kind) out.push(o);
   return out;
 }
-export function placeOk(k, tx, ty) {
-  if (!canPlace(k, tx, ty, 0, true)) return false;
+export function placeOk(k, tx, ty, team = ME) {
+  if (!canPlace(k, tx, ty, team, true)) return false;
   const d = DEF[k];
-  for (const o of pendingBuilds()) {
-    const e = DEF[o.kind];
-    if (tx < o.tx + e.w && tx + d.w > o.tx && ty < o.ty + e.h && ty + d.h > o.ty) return false;
-  }
-  return true;
+  return !pendingBuilds(team).some((o) => { const e = DEF[o.kind]; return tx < o.tx + e.w && tx + d.w > o.tx && ty < o.ty + e.h && ty + d.h > o.ty; });
 }
 export function moveGhost(wx, wy) {
   const m = G.mode;
@@ -254,96 +251,28 @@ export function confirmPlace(keep) {
   keep = !!(keep || G.shiftLock);
   const m = G.mode;
   if (!m || m.t !== 'place') return;
-  const d = DEF[m.kind];
+  const d = DEF[m.kind], cx = (m.tx + d.w / 2) * TS, cy = (m.ty + d.h / 2) * TS;
   m.ok = placeOk(m.kind, m.tx, m.ty);
-  if (!m.ok) {
-    bus.msg('Emplacement impossible ici.', 'bad');
-    bus.sfx('err');
-    return;
-  }
-  if (!afford(0, d.cost)) {
-    bus.msg(lackMsg(d.cost), 'bad');
-    bus.sfx('err');
-    G.mode = null;
-    bus.ui(true);
-    return;
-  }
+  if (!m.ok) return refuse('Emplacement impossible ici.');
   const ws = ownUnits().filter((u) => u.kind === 'worker');
-  if (!ws.length) {
-    G.mode = null;
-    return;
-  }
-  const cx = (m.tx + d.w / 2) * TS,
-    cy = (m.ty + d.h / 2) * TS;
-  let w = keep && G.lastBuilder && !G.lastBuilder.dead && ws.includes(G.lastBuilder) ? G.lastBuilder : null;
-  if (!w) {
-    ws.sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
-    w = ws[0];
-  }
+  if (!ws.length || !afford(ME, d.cost)) { G.mode = null; if (ws.length) refuse(lackMsg(d.cost)); return bus.ui(true); }
+  let w = keep && ws.includes(G.lastBuilder) ? G.lastBuilder : null;
+  if (!w) w = ws.sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
   G.lastBuilder = w;
-  pay(0, d.cost);
-  issue(w, { t: 'build', kind: m.kind, tx: m.tx, ty: m.ty, paid: true }, keep);
   mark(cx, cy, '#d3a748');
-  bus.sfx('cmd');
-  if (keep) {
-    m.ok = placeOk(m.kind, m.tx, m.ty);
-    if (!G.shiftLock) G.placedQ = true;
-  }
-  if (!keep) {
-    G.mode = null;
-    G.menu = 'main';
-  }
+  voice('build', [w]);
+  send({ k: 'build', u: [w.id], kind: m.kind, tx: m.tx, ty: m.ty, q: keep });
+  if (keep) { m.ok = placeOk(m.kind, m.tx, m.ty); if (!G.shiftLock) G.placedQ = true; } else { G.mode = null; G.menu = 'main'; }
   bus.ui(true);
 }
 export function queueAt(blds, k) {
-  const c = costOf(0, k);
-  if (UPG[k] && (researching(0, k) || lvl(0, k) >= UPG[k].max)) return;
-  if (!reqMet(0, k)) {
-    bus.msg(`Nécessite : ${DEF[(DEF[k] || UPG[k]).req].name}.`, 'bad');
-    bus.sfx('err');
-    return;
-  }
   const b = blds.filter((b) => b.done).sort((a, b) => a.queue.length - b.queue.length)[0];
   if (!b) return;
-  if (b.queue.length >= 5) {
-    bus.msg('File d’attente pleine (5 maximum).', 'bad');
-    bus.sfx('err');
-    return;
-  }
-  if (!afford(0, c)) {
-    bus.msg(lackMsg(c), 'bad');
-    bus.sfx('err');
-    return;
-  }
-  if (DEF[k]) {
-    const s = supply(0);
-    if (s.used + DEF[k].sup > s.cap) {
-      bus.msg(s.cap >= 100 ? 'Ravitaillement maximum atteint.' : 'Ravitaillement insuffisant : construisez une ferme.', 'bad');
-      bus.sfx('err');
-      return;
-    }
-  }
-  pay(0, c);
-  b.queue.push(k);
-  bus.sfx('cmd');
+  const why = trainRefusal(ME, b, k);
+  if (why) return why === true ? undefined : refuse(why);
+  bus.sfx(UPG[k] ? 'o.study' : 'o.train', k);
+  send({ k: 'train', b: ids(blds), what: k });
   bus.ui(true);
 }
-export function unqueue(b) {
-  if (!b.queue.length) return;
-  const k = b.queue.pop();
-  refund(0, costOf(0, k));
-  if (!b.queue.length) b.qp = 0;
-  bus.ui(true);
-}
-export function cancelBuilding(b) {
-  if (b.done) return;
-  refund(0, DEF[b.kind].cost, 0.75);
-  for (const e of G.ents) if (!e.dead && !e.isB && e.order.t === 'build' && e.order.b === b) setOrder(e, { t: 'idle' });
-  b.dead = true;
-  freeB(b);
-  bus.msg('Construction annulée (75 % remboursés).');
-  bus.ui(true);
-}
-export function researching(team, k) {
-  return G.ents.some((e) => !e.dead && e.team === team && e.isB && e.queue.includes(k));
-}
+export function unqueue(b) { bus.sfx('undo'); send({ k: 'unq', b: [b.id] }); bus.ui(true); }
+export function cancelBuilding(b) { bus.sfx('undo'); send({ k: 'cancel', b: [b.id] }); bus.ui(true); }

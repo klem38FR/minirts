@@ -1,0 +1,14 @@
+{
+  // Chaque push sur main redéploie le Worker (Workers Builds). À la main : npx wrangler deploy
+  "name": "minirts",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-10-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": ".", // index.html à la racine ; .assetsignore exclut le reste
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ws/*"]
+  },
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

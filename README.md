@@ -7,36 +7,65 @@ Jeu de stratégie en temps réel dans une France médiévale, bleu contre rouge.
 
 ## Jouer
 
-Ouvrir `index.html` dans un navigateur récent avec WebGL2. La page est autonome : script, styles et modèles 3D sont inclus. Seules les polices viennent de Google Fonts, avec un repli hors ligne.
+- **Seul** : ouvrir `index.html` dans un navigateur récent avec WebGL2. La page est autonome. Seules les polices viennent de Google Fonts, avec un repli hors ligne.
+- **À deux** : passer par la version en ligne servie par le Worker Cloudflare `minirts`.
 
-## Caméra
+## Commandes
+
+Clavier AZERTY par défaut. **Tout se change** dans « Raccourcis clavier » (menu, salon ou pause), y compris les groupes, la validation, l'annulation et les touches à maintenir. Une touche déjà prise est libérée et signalée. Profils AZERTY, QWERTY et Flèches.
 
 | Action | Par défaut |
 |---|---|
-| Zoom, de l'isométrie à la hauteur de tête | Molette, Pg préc. / Pg suiv. |
-| Passer à hauteur de tête, derrière l'unité choisie | V |
-| Pivoter | I / O, ou Alt + clic molette |
-| Déplacer la vue | Flèches, bords d'écran, clic molette |
-| Suivre une unité | G |
+| Déplacer la vue | ZQSD, flèches, bords d'écran, Maj + clic molette |
+| Pivoter et incliner, à toute hauteur | Clic molette + glisser, I / O et K / L, boutons de la mini-carte, deux doigts |
+| Zoomer, de l'isométrie à la hauteur de tête | Molette, Pg préc. / Pg suiv. |
+| Hauteur de tête, derrière l'unité choisie | W |
+| Construire et former | Touches à droite de ZQSD : E R T, F G H, C V |
+| Unités | M déplacer, A attaquer, X stop, H tenir, R récolter, B bâtir, T rapporter |
+| Armée, paysan inactif, hôtel de ville | Tab, point, N |
+| Groupes | Ctrl + 1 à 9 pour créer, 1 à 9 pour rappeler |
+| Pause | F10 |
 
-## Raccourcis
+Une unité cachée derrière un bâtiment apparaît en silhouette, à la couleur de son camp. Les unités ennemies hors de vue ne sont pas révélées.
 
-Menu principal ou pause, puis **Raccourcis clavier**. Chaque action se réaffecte ; une touche déjà prise est libérée et signalée. Quatre profils : AZERTY, QWERTY, et deux profils « Grille » où chaque bouton du panneau prend la touche de sa case. Les réglages sont gardés dans le navigateur.
+**APM** (actions par minute) : ordres, sélections et groupes de la dernière minute de jeu. Les mouvements de caméra ne comptent pas. La moyenne et la pointe figurent dans le bilan.
+
+## Sons
+
+Tout est synthétisé, sans fichier audio. Chaque unité et chaque bâtiment a sa signature à la sélection, chaque ordre a son geste sonore (pioche, hache et scie, maillet, épée tirée, arc bandé, galop…). Les coups suivent les animations et sont placés dans l'espace selon la caméra. Rien ne s'entend à travers le brouillard de guerre. Volumes des effets et de l'ambiance dans le menu pause.
+
+## Partie à deux
+
+1. Un joueur crée un salon et envoie le lien ou le code à 6 lettres. Il joue bleu, l'invité joue rouge.
+2. L'invité choisit son pseudo et ses touches, puis se déclare prêt. L'hôte lance la partie.
+3. Chacun peut mettre en pause et reprendre : les deux jeux s'arrêtent ensemble. Masquer ou fermer l'onglet met aussi en pause.
+
+Fonctionnement, sur le modèle de `puzzle-multi` :
+
+- Le salon est un Durable Object qui relaie des messages en WebSocket. Il ne connaît pas les règles et ne stocke aucune partie.
+- **Le navigateur de l'hôte simule la partie.** L'invité envoie ses ordres et reçoit 10 fois par seconde les changements de ce que son camp voit. L'hôte vérifie chaque ordre reçu.
+- Connexion coupée : la partie est suspendue et la place gardée 2 minutes. L'invité peut même recharger sa page.
+- Si l'hôte ferme ou recharge sa page, la partie est perdue : elle n'existe que chez lui.
+- L'hôte n'a pas de délai réseau, l'invité en a un. Les données complètes de la partie sont dans le navigateur de l'hôte : le jeu suppose que l'hôte est de bonne foi.
 
 ## Développer
 
 ```sh
 npm install
-npm run build   # assemble index.html
-npm test        # simulation et raccourcis
+npm run build       # assemble index.html, à versionner
+npm test            # règles, salon, synchronisation, raccourcis
+npm run dev:multi   # jeu à deux en local, sans Cloudflare : http://localhost:8787
 ```
 
-`index.html?fps` affiche le compteur d'images, `?debug` expose `window.__tdb`.
+Chaque push sur `main` redéploie le Worker (Workers Builds). Seuls `index.html` et `_headers` sont publiés. `?fps` affiche le compteur d'images, `?debug` expose `window.__tdb`.
 
 | Dossier | Contenu |
 |---|---|
-| `src/sim` | Règles du jeu, sans DOM ni WebGL |
+| `src/sim` | Règles du jeu, sans DOM ni WebGL. Les ordres passent par `exec()` dans `commands.js` |
+| `src/net`, `src/multi.js` | Connexion au salon, synchronisation, écrans de la partie à deux |
+| `worker` | Worker et salon Cloudflare |
 | `src/render` | Moteur WebGL2, caméra, relief, nuanceurs |
+| `src/audio.js` | Bande-son |
 | `src/keys.js` | Table des raccourcis, profils, conflits |
 | `blender` | Scripts des modèles et `minirts.blend` |
 | `assets/models.bin.gz` | Modèles et animations exportés |

@@ -1,7 +1,7 @@
 // Moteur de rendu : instanciation, squelettes cuits, niveaux de détail, ombres, particules.
 import { MW, MH, NT, TS, DEF, TREE, WATER, GRASS } from '../config.js';
-import { G, terrain, bmap, stump, vis, expl, tIdx } from '../sim/state.js';
-import { seeEnt } from '../sim/core.js';
+import { G, terrain, bmap, stump, vis, expl, tIdx, ME, own, foe } from '../sim/state.js';
+import { seeEnt, seenBy } from '../sim/core.js';
 import { pendingBuilds } from '../sim/commands.js';
 import { program, M4, norm, cross } from './gl.js';
 import * as SH from './shaders.js';
@@ -20,7 +20,7 @@ const h1 = (n) => { let t = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d); t = Math.imul
 const emblem = (team) => (team === 1 ? 1 << 9 : 1 << 8);
 
 export function createRenderer(canvas, pack) {
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', stencil: false });
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', stencil: true });
   if (!gl) return null;
   gl.getExtension('EXT_color_buffer_float');
   const { meta } = pack;
@@ -28,6 +28,7 @@ export function createRenderer(canvas, pack) {
     obj: program(gl, SH.objVS(false, false), SH.objFS), skin: program(gl, SH.objVS(true, false), SH.objFS),
     objD: program(gl, SH.objVS(false, true), SH.depthFS), skinD: program(gl, SH.objVS(true, true), SH.depthFS),
     terr: program(gl, SH.terrVS(false), SH.terrFS), water: program(gl, SH.waterVS, SH.waterFS), sky: program(gl, SH.skyVS, SH.skyFS),
+    ghost: program(gl, SH.objVS(true, false), SH.silFS),
     dec: program(gl, SH.decVS, SH.decFS), par: program(gl, SH.parVS, SH.parFS),
   };
   // ---- maillages ----
@@ -87,12 +88,14 @@ export function createRenderer(canvas, pack) {
     if (!q) lists.set(key, (q = { m: L[l], mesh, skin, d: [] }));
     q.d.push(x, y, z, yaw, sc, team, mask, seed, a0, a1, a2, a3, b0, b1, b2, b3);
   }
-  function drawLists(set, prog, progSkin, extra) {
+  // only : 'b' bâtiments, 's' autre décor fixe, 'u' unités
+  const cls = (q) => (q.skin ? 'u' : BH[q.mesh] || q.mesh.startsWith('scaf') ? 'b' : 's');
+  function drawLists(set, prog, progSkin, extra, only) {
     for (const skin of [false, true]) {
       const pr = skin ? progSkin : prog;
       let bound = false;
       for (const q of set.values()) {
-        if (q.skin !== skin || !q.d.length) continue;
+        if (q.skin !== skin || !q.d.length || (only && cls(q) !== only)) continue;
         if (!bound) {
           gl.useProgram(pr.p); common(pr); extra && extra(pr);
           if (skin) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, anim); gl.uniform1i(pr.u.uAnim, 2); }
@@ -209,11 +212,12 @@ export function createRenderer(canvas, pack) {
     let ph;
     if (c === 'attack') ph = Math.min(0.999, Math.max(0, since / Math.max(d.cd, 0.01)));
     else if (c === 'run' || c === 'carry') { ph = ((e.dist - (1 - al) * Math.hypot(e.x - e.px, e.y - e.py)) / 16 / STRIDE[e.kind] + h1(e.id)) % 1; }
-    else { a.t += (dt * (G.paused ? 0 : 1)) / (c === 'idle' ? 3.6 : 1.15); const o = a.pw; ph = a.t % 1; if (c === 'chop' && o < 0.56 && ph >= 0.56) fx('chips', e.x + Math.cos(e.dir) * 9, e.y + Math.sin(e.dir) * 9); a.pw = ph; }
+    else { a.t += (dt * (G.paused ? 0 : 1)) / (c === 'idle' ? 3.6 : 1.15); const o = a.pw; ph = a.t % 1; if (c === 'chop' && o < 0.56 && ph >= 0.56) { fx('chips', e.x + Math.cos(e.dir) * 9, e.y + Math.sin(e.dir) * 9); onBeat('chop', e); } if (c === 'hammer' && o < 0.55 && ph >= 0.55) onBeat('hammer', e); a.pw = ph; }
     const f = Math.max(0, ph) * C.n, i = f | 0;
     a.row = C.f + (i % C.n);
     a.r1 = C.f + ((i + 1) % C.n);
     a.fr = f - i;
+    if (c === 'run' || c === 'carry') { const s = (ph * 2) | 0; if (s !== a.step) { a.step = s; onBeat(e.kind === 'knight' ? 'hoof' : e.kind === 'catapult' ? 'roll' : 'step', e); } }
     let m = a.mask;
     if (e.kind === 'worker') { if (c === 'chop' || (c === 'attack')) m |= 1 << 1; if (c === 'hammer') m |= 1 << 2; if (e.carry) m |= e.carry.t === 'g' ? 1 << 4 : 1 << 3; }
     if (e.kind === 'catapult' && (c !== 'attack' || ph > 0.8)) m |= 1 << 1;
@@ -264,7 +268,7 @@ export function createRenderer(canvas, pack) {
       if (e.dead || e.inside) continue;
       if (e.isB) {
         const x = e.x / 16, z = e.y / 16, y = groundH(x, z), H = BH[e.kind];
-        if (e.team === 1 && !e.seen) continue;
+        if (foe(e) && !seenBy(e)) continue;
         if (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)]) continue;
         if (!inV(x, y + H / 2, z, H * 0.5 + e.w)) continue;
         const l = (ppmAt(x, y + 2, z) > 46 * lodK ? 0 : 1) + up, m = emblem(e.team), full = e.done || e.kind === 'mine';
@@ -272,7 +276,7 @@ export function createRenderer(canvas, pack) {
         if (!full) push('scaf' + e.w, l, false, x, y, z, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
         continue;
       }
-      if (e.team === 1 && !seeEnt(e)) continue;
+      if (foe(e) && !seeEnt(e)) continue;
       const x = (e.px + (e.x - e.px) * al) / 16, z = (e.py + (e.y - e.py) * al) / 16, y = groundH(x, z);
       if (!inV(x, y + 1, z, 2.6)) { continue; }
       const a = shadowPass ? A.get(e.id) || unitPose(e, 0, al) : unitPose(e, dt, al), p = ppmAt(x, y + 1, z);
@@ -283,7 +287,7 @@ export function createRenderer(canvas, pack) {
       const x = d.x / 16, z = d.y / 16, y = groundH(x, z);
       if (!inV(x, y + 1, z, 5) || (!vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)] && !expl[tIdx((d.x / TS) | 0, (d.y / TS) | 0)])) continue;
       if (d.k === 'rubble') { push('rubble', up, false, x, y - Math.max(0, 1 - d.t / 5) * 0.8, z, h1(d.id) * 6, d.w / 3, d.team, 0, h1(d.id), 0, 0, 0, 0, 0, 0, 1e4, 1); continue; }
-      if (d.team === 1 && !vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)]) continue;
+      if (d.team !== ME && !vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)]) continue;
       const C = meta.rigs[d.kind].clips.die, f = Math.min(C.n - 1.001, ((G.time - d.at) / 0.95) * C.n), r = C.f + (f | 0);
       push(d.kind, ppmAt(x, y, z) > 95 * lodK ? 0 : 1, true, x, y - Math.max(0, 1 - d.t / 3) * 0.5, z, Math.PI / 2 - d.dir, 1.06, d.team, variant({ id: d.id, kind: d.kind, team: d.team }), h1(d.id * 11), r, r + 1, f % 1, 0, 0, 0, 1e4, 1);
     }
@@ -302,7 +306,7 @@ export function createRenderer(canvas, pack) {
       const hide = Math.min(1, (34 - cam.view) / 8);
       for (let i = 0; i < grass.length; i += 6) if (inV(grass[i + 1], grass[i + 2], grass[i + 3], 0.6)) push(grass[i], 0, false, grass[i + 1], grass[i + 2], grass[i + 3], grass[i + 4], grass[i + 5] * hide, 2, 0, grass[i + 4] % 1, 0, 0, 0, 0, 0, 0, 1e4, 1);
     }
-    for (const b of G.sel) if (!b.dead && b.isB && b.team === 0 && b.rally) { const x = b.rally.x / 16, z = b.rally.y / 16; push('rally', 0, false, x, groundH(x, z), z, 0.6, 1, 0, 1 << 8, 0, 0, 0, 0, 0, 0, 0, 1e4, 1); }
+    for (const b of G.sel) if (!b.dead && b.isB && own(b) && b.rally) { const x = b.rally.x / 16, z = b.rally.y / 16; push('rally', 0, false, x, groundH(x, z), z, 0.6, 1, ME, emblem(ME), 0, 0, 0, 0, 0, 0, 0, 1e4, 1); }
   }
 
   // ---- décalques ----
@@ -315,11 +319,11 @@ export function createRenderer(canvas, pack) {
     dd.length = 0;
     for (const e of G.sel) {
       if (e.dead || e.inside) continue;
-      const c = e.team === 0 ? GOOD : e.team === 1 ? BAD : OR;
+      const c = own(e) ? GOOD : foe(e) ? BAD : OR;
       if (e.isB) dec(1, e.x, e.y, e.w + 0.25, e.h + 0.25, c, 1);
       else dec(0, e.px + (e.x - e.px) * al, e.py + (e.y - e.py) * al, e.r / 16 + (e.kind === 'knight' || e.kind === 'catapult' ? 0.65 : 0.12), e.r / 16 + (e.kind === 'knight' || e.kind === 'catapult' ? 0.65 : 0.12), c, 1);
-      if (e.team === 0 && !e.isB && e.oq.length) { let x = e.x, y = e.y; for (const o of [e.order, ...e.oq]) { const q = ordPt(o); if (!q) continue; const k = rgb(q[2]); dots(x, y, q[0], q[1], k); dec(0, q[0], q[1], 0.28, 0.28, k, 1); x = q[0]; y = q[1]; } }
-      if (e.team === 0 && e.isB && e.rally) dots(e.x, e.y, e.rally.x, e.rally.y, OR);
+      if (own(e) && !e.isB && e.oq.length) { let x = e.x, y = e.y; for (const o of [e.order, ...e.oq]) { const q = ordPt(o); if (!q) continue; const k = rgb(q[2]); dots(x, y, q[0], q[1], k); dec(0, q[0], q[1], 0.28, 0.28, k, 1); x = q[0]; y = q[1]; } }
+      if (own(e) && e.isB && e.rally) dots(e.x, e.y, e.rally.x, e.rally.y, OR);
     }
     for (const m of G.marks) dec(0, m.x, m.y, 0.3 + m.t * 1.5, 0.3 + m.t * 1.5, rgb(m.c), Math.min(1, m.t / 0.4));
     const M = G.mode;
@@ -327,7 +331,7 @@ export function createRenderer(canvas, pack) {
     return dd.length / FL;
   }
 
-  let lodK = 1;
+  let lodK = 1, onBeat = () => {};
   const Q = { grass: true, shadow: 2048 };
   let lastVis = -1;
   function fogUpdate(dt) {
@@ -389,13 +393,24 @@ export function createRenderer(canvas, pack) {
     }
     st.shTris = st.tris;
     gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0.025, 0.032, 0.036, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clearColor(0.025, 0.032, 0.036, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     frustum(cam.vp); colLists(); gather(dt, al, false);
     gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
-    drawLists(lists, P.obj, P.skin, (p) => p.u.uBlend && gl.uniform1f(p.u.uBlend, 1));
+    // Le pochoir retient les pixels où un bâtiment est au premier plan (1), le reste du décor l'efface (0).
+    gl.enable(gl.STENCIL_TEST); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.stencilFunc(gl.ALWAYS, 1, 255); drawLists(lists, P.obj, P.skin, null, 'b');
+    gl.stencilFunc(gl.ALWAYS, 0, 255); drawLists(lists, P.obj, P.skin, null, 's');
     // Relief
     gl.useProgram(P.terr.p); common(P.terr); gl.bindVertexArray(T.va);
     for (const c of T.chunks) if (inV(c.x, 0.4, c.z, 7)) { gl.drawElements(gl.TRIANGLES, c.n, gl.UNSIGNED_INT, c.s); st.tris += c.n / 3; st.calls++; }
+    // Unités masquées par un bâtiment : silhouette à la couleur du camp, dessinée une seule fois par pixel.
+    gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+    gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.depthFunc(gl.GREATER); gl.depthMask(false);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
+    const blend = (p) => p.u.uBlend && gl.uniform1f(p.u.uBlend, 1);
+    drawLists(lists, P.obj, P.ghost, blend, 'u');
+    gl.disable(gl.BLEND); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.STENCIL_TEST);
+    drawLists(lists, P.obj, P.skin, blend, 'u');
     if (cam.ground > 0.02) { gl.useProgram(P.sky.p); common(P.sky); gl.bindVertexArray(va0); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true); }
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
     if (T.waterCount) { gl.useProgram(P.water.p); common(P.water); gl.bindVertexArray(T.wva); gl.drawArrays(gl.TRIANGLES, 0, T.waterCount); st.calls++; }
@@ -407,7 +422,7 @@ export function createRenderer(canvas, pack) {
     if (M && M.t === 'place') gh.push([M.kind, M.tx, M.ty, M.ok ? 1 : 2]);
     for (const [k, tx, ty, s] of gh) {
       const d = DEF[k], x = (tx + d.w / 2) * 2, z = (ty + d.h / 2) * 2;
-      colLists(); push(k, 1, false, x, groundH(x, z) + 0.03, z, 0, 1, 0, 1 << 8, 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
+      colLists(); push(k, 1, false, x, groundH(x, z) + 0.03, z, 0, 1, ME, emblem(ME), 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
       gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
       drawLists(lists, P.obj, P.skin, (p) => { gl.uniform4f(p.u.uTint, ...(s === 2 ? [0.7, 0.06, 0.03, 0.5] : [0.25, 0.42, 0.75, 0.22])); gl.uniform1f(p.u.uAlpha, s ? 0.72 : 0.42); });
     }
@@ -452,8 +467,14 @@ export function createRenderer(canvas, pack) {
   return {
     gl, st, Q, fx, portraits, render,
     setLod(k) { lodK = k; },
+    /** Appelé à chaque impact visible d'une animation (hache, maillet, pas, sabot) : le son suit le geste. */
+    onBeat(f) { onBeat = f; },
+    heightOf: (k) => BH[k],
     setShadow(s) { Q.shadow = s; if (s) shadowSize(s); },
-    worldReady() { T.build(); for (const e of G.ents) if (e.isB) T.flatten(e); scatter(); A.clear(); parts.length = 0; gx = 1e9; for (let i = 0; i < NT; i++) { fogV[i * 2] = vis[i] ? 255 : 0; fogV[i * 2 + 1] = expl[i] ? 255 : 0; } },
+    worldReady() {
+      // Le soleil est dans le dos de chaque joueur : aucun camp ne voit que des façades à l'ombre.
+      const s = ME ? -1 : 1; SUN[0] = -Math.abs(SUN[0]) * s; SUN[2] = Math.abs(SUN[2]) * s;
+      T.build(); for (const e of G.ents) if (e.isB) T.flatten(e); scatter(); A.clear(); parts.length = 0; gx = 1e9; for (let i = 0; i < NT; i++) { fogV[i * 2] = vis[i] ? 255 : 0; fogV[i * 2 + 1] = expl[i] ? 255 : 0; } },
     built(b) { T.flatten(b); gx = 1e9; for (const p of props) p.y = groundH(p.x, p.z); for (const t of trees) if (t.i < NT) t.y = groundH(t.x, t.z) - 0.05; },
     treeCut(i) { T.treeCut(i); gx = 1e9; },
     resize(w, h) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } },

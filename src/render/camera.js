@@ -25,15 +25,19 @@ export function clampCam() {
   cam.x = Math.max(1, Math.min(MW * 2 - 1, cam.x));
   cam.z = Math.max(1, Math.min(MH * 2 - 1, cam.z));
   cam.zoom = Math.max(0, Math.min(1, cam.zoom));
-  cam.look = Math.max(-0.5, Math.min(0.6, cam.look));
+  const [lo, hi] = tilt(sm(0.52, 1, cam.zoom));
+  cam.look = Math.max(lo, Math.min(hi, cam.look));
 }
 export function snapCam() {
   clampCam();
   Object.assign(cam, { cx: cam.x, cz: cam.z, cZoom: cam.zoom, cYaw: cam.yaw, cLook: cam.look });
 }
+// Inclinaison permise : de loin, entre rasante et presque verticale ; au sol, autour de l'horizon.
+const basePitch = (g) => lerp(ISO, 0.035, g);
+const tilt = (g) => [lerp(0.4, -0.45, g) - basePitch(g), lerp(1.45, 0.64, g) - basePitch(g)];
 const params = (z, look) => {
   const g = sm(0.52, 1, z);
-  return { g, S: viewHeight(z), fov: lerp(0.16, 0.98, sm(0.3, 1, z)), pitch: lerp(ISO, 0.035, g) + look * g, fy: lerp(0.3, 1.52, g) };
+  return { g, S: viewHeight(z), fov: lerp(0.16, 0.98, sm(0.3, 1, z)), pitch: Math.max(tilt(g)[0], Math.min(tilt(g)[1], look)) + basePitch(g), fy: lerp(0.3, 1.52, g) };
 };
 
 export function updateCam(dt, W, H) {
@@ -68,7 +72,7 @@ export function updateCam(dt, W, H) {
   const e = [T[0] - f[0] * d, T[1] - f[1] * d, T[2] - f[2] * d];
   e[1] = Math.max(e[1], groundH(e[0], e[2]) + 0.45);
   const z = norm([e[0] - T[0], e[1] - T[1], e[2] - T[2]]);
-  const near = g > 0.5 ? 0.08 : Math.max(0.3, d - s * 1.6 - 22), far = g > 0.02 ? 420 : d + s * 2 + 40;
+  const near = g > 0.5 ? 0.08 : Math.max(0.3, d - s * 2.6 - 24), far = g > 0.02 ? 420 : d + s * 3.4 + 60;
   const P = M4.persp(fov, asp, near, far), Vw = M4.look(e, z, [0, 1, 0]);
   cam.eye = e;
   cam.dir = [-z[0], -z[1], -z[2]];
@@ -127,7 +131,6 @@ export function zoomAt(sx, sy, dz) {
     cam.z += dy * k;
   }
   cam.zoom = z1;
-  if (z1 < 0.6) cam.look *= 0.5;
   clampCam();
 }
 /** Déplacement relatif à l'écran : dx vers la droite, dy vers le haut, en mètres. */

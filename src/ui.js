@@ -1,39 +1,20 @@
 // Interface : panneau, commandes, messages, menus et réglage des raccourcis.
 import { TEAM, DEF, UPG, BUILDABLE } from './config.js';
-import { G, bus } from './sim/state.js';
-import { lvl, upCost, armOf, carryAmt, atkOf, supply, hasBuilt, reqMet, afford, setOrder, clearQ, issue } from './sim/core.js';
-import {
-  ownUnits,
-  ownBlds,
-  startTarget,
-  cancelMode,
-  startPlace,
-  confirmPlace,
-  queueAt,
-  unqueue,
-  cancelBuilding,
-  researching,
-} from './sim/commands.js';
-import {
-  keys,
-  keyOf,
-  keyName,
-  ACTIONS,
-  visibleActions,
-  PRESETS,
-  applyPreset,
-  bind,
-  normKey,
-  RESERVED,
-  shadowed,
-} from './keys.js';
+import { G, bus, ME, own } from './sim/state.js';
+import { lvl, upCost, armOf, carryAmt, atkOf, supply, hasBuilt, reqMet, afford } from './sim/core.js';
+import { ownUnits, ownBlds, startTarget, cancelMode, startPlace, confirmPlace, queueAt, unqueue, cancelBuilding, researching, simple } from './sim/commands.js';
+import { keys, keyOf, keyName, ACTIONS, PRESETS, applyPreset, bind, normKey, RESERVED, MODS } from './keys.js';
+import { selectSound, sfx } from './audio.js';
 export const $ = (s) => document.querySelector(s);
 export const coarse = matchMedia('(pointer:coarse)').matches;
 let ICONS = {};
 export const setIcons = (i) => {
   ICONS = i;
 };
-const icon = (k, t = 0) => ICONS[k + (k === 'mine' ? 2 : t)] || ICONS[k + 0] || '';
+const icon = (k, t = ME) => ICONS[k + (k === 'mine' ? 2 : t)] || ICONS[k + 0] || '';
+/** Pseudos des deux camps ; contre l'IA, le nom du camp. */
+export const names = [null, null];
+export const teamName = (t) => esc(names[t] || TEAM[t].name);
 export const hooks = { place: () => [0, 0], center() {}, hideKeys() {} };
 const SVG = {
   move: '<path d="M4 12h14M13 6l6 6-6 6"/>',
@@ -81,21 +62,21 @@ function costTxt(c) {
 function infoHTML() {
   const s = G.sel;
   if (!s.length)
-    return `<div class="empty"><p class="t">${TEAM[0].name}</p><p>${G.lastTouch || coarse ? 'Touchez une unité ou un bâtiment. Appui long puis glisser pour un cadre.' : 'Cliquez sur une unité ou tracez un cadre de sélection.'}</p><p>Paysans inactifs : bouton en haut à droite.</p></div>`;
+    return `<div class="empty"><p class="t">${teamName(ME)}</p><p>${G.lastTouch || coarse ? 'Touchez une unité ou un bâtiment. Appui long puis glisser pour un cadre.' : 'Cliquez sur une unité ou tracez un cadre de sélection.'}</p><p>Paysans inactifs : bouton en haut à droite.</p></div>`;
   const X = '<button class="desel" data-desel="1" aria-label="Désélectionner">✕</button>';
   if (s.length === 1) {
     const e = s[0],
       d = DEF[e.kind],
       f = e.hp / e.maxhp;
-    let h = `<div class="one">${X}<div class="head"><img class="por" src="${icon(e.kind, e.team)}" alt=""><div style="min-width:0"><p class="nm">${d.name}</p><p class="sub">${e.kind === 'mine' ? 'Ressource' : TEAM[e.team].name}</p></div></div>`;
+    let h = `<div class="one">${X}<div class="head"><img class="por" src="${icon(e.kind, e.team)}" alt=""><div style="min-width:0"><p class="nm">${d.name}</p><p class="sub">${e.kind === 'mine' ? 'Ressource' : teamName(e.team)}</p></div></div>`;
     if (e.kind === 'mine') return h + `<p class="st">Or restant : <b>${Math.max(0, e.gold)}</b></p></div>`;
     h += `<div class="hp"><i class="${hpCls(f)}" style="width:${Math.max(0, f * 100).toFixed(1)}%"></i><span>${Math.max(0, Math.ceil(e.hp))} / ${e.maxhp}</span></div>`;
     if (!e.isB) {
       const am = armOf(e);
       h += `<p class="st">Attaque <b>${atkOf(e)}</b> · Armure <b>${am}</b> (−${Math.round(100 - 1e4 / (100 + am))} %) · Portée <b>${d.rng < 1 ? 1 : d.rng}</b></p>`;
       if (d.bonus) h += `<p class="st">+1 d’attaque contre : <b>${DEF[d.bonus].name}</b></p>`;
-      if (e.team === 0) h += `<p class="st">${statusOf(e)}</p>`;
-    } else if (e.team === 0) {
+      if (own(e)) h += `<p class="st">${statusOf(e)}</p>`;
+    } else if (own(e)) {
       if (!e.done) h += `<p class="st">Construction : <b>${Math.floor(e.prog * 100)} %</b></p>`;
       else if (e.queue.length) {
         const k = e.queue[0],
@@ -106,7 +87,7 @@ function infoHTML() {
           .join('')}</div>`;
       } else if (DEF[e.kind].up)
         h +=
-          `<p class="st">${DEF[e.kind].up.map((k) => `${UPG[k].name} : <b>niv. ${lvl(0, k)}</b>`).join(' · ')}</p>` +
+          `<p class="st">${DEF[e.kind].up.map((k) => `${UPG[k].name} : <b>niv. ${lvl(ME, k)}</b>`).join(' · ')}</p>` +
           (e.kind === 'depot'
             ? `<p class="st">Charge : <b>${carryAmt(e, 'g')}</b> or · <b>${carryAmt(e, 'w')}</b> bois</p>`
             : '');
@@ -161,16 +142,16 @@ function getCmds() {
     if (G.menu === 'build' && hasW) {
       BUILDABLE.forEach((k, i) => {
         const d = DEF[k];
-        add('slot.' + (i + 1), {
+        add('c.' + k, {
           img: icon(k),
           label: costTxt(d.cost),
-          poor: !afford(0, d.cost),
-          off: !reqMet(0, k),
+          poor: !afford(ME, d.cost),
+          off: !reqMet(ME, k),
           fn: () => startPlace(k, ...hooks.place()),
           tip: { n: d.name, c: d.cost, d: d.desc, r: d.req },
         });
       });
-      add('slot.' + (BUILDABLE.length + 1), {
+      add('c.back', {
         svg: 'back',
         label: 'Retour',
         fn: () => {
@@ -189,11 +170,7 @@ function getCmds() {
         svg: 'stop',
         label: 'Stop',
         fn: () => {
-          units.forEach((u) => {
-            clearQ(u);
-            setOrder(u, { t: 'idle' });
-          });
-          refreshUI(true);
+          simple('stop');
         },
         tip: { n: 'Stop', d: 'Annule les ordres en cours.' },
       });
@@ -207,11 +184,7 @@ function getCmds() {
         svg: 'hold',
         label: 'Tenir',
         fn: () => {
-          units.forEach((u) => {
-            clearQ(u);
-            setOrder(u, { t: 'hold' });
-          });
-          refreshUI(true);
+          simple('hold');
         },
         tip: { n: 'Tenir la position', d: 'Reste sur place et frappe à portée.' },
       });
@@ -226,7 +199,7 @@ function getCmds() {
           svg: 'build',
           label: 'Bâtir',
           fn: () => {
-            G.menu = 'build';
+            G.menu = 'build'; sfx('plan');
             refreshUI(true);
           },
           tip: { n: 'Construire', d: 'Ouvre la liste des bâtiments.' },
@@ -236,8 +209,7 @@ function getCmds() {
             svg: 'ret',
             label: 'Rapporter',
             fn: () => {
-              units.filter((u) => u.carry).forEach((u) => issue(u, { t: 'gather', ph: 'ret' }, G.shiftLock));
-              bus.sfx('cmd');
+              simple('ret');
             },
             tip: { n: 'Rapporter', d: 'Ramène la charge au dépôt le plus proche.' },
           });
@@ -259,8 +231,8 @@ function getCmds() {
         add('b.' + k, {
           img: icon(k),
           label: costTxt(u.cost),
-          poor: !afford(0, u.cost),
-          off: !reqMet(0, k),
+          poor: !afford(ME, u.cost),
+          off: !reqMet(ME, k),
           fn: () =>
             queueAt(
               blds.filter((x) => x.kind === b.kind),
@@ -277,14 +249,14 @@ function getCmds() {
         });
       }
       for (const k of d.up || []) {
-        const lv = lvl(0, k);
-        if (researching(0, k) || lv >= UPG[k].max) continue;
+        const lv = lvl(ME, k);
+        if (researching(ME, k) || lv >= UPG[k].max) continue;
         const u = UPG[k],
-          c = upCost(0, k);
+          c = upCost(ME, k);
         add('b.' + k, {
           svg: k,
           label: costTxt(c),
-          poor: !afford(0, c),
+          poor: !afford(ME, c),
           fn: () =>
             queueAt(
               blds.filter((x) => x.kind === b.kind),
@@ -316,9 +288,7 @@ function getCmds() {
         });
     }
   }
-  L.forEach((c, i) => {
-    c.key = keys.grid && !(M && M.t === 'place') ? keyOf('slot.' + (i + 1)) : keyOf(c.act);
-  });
+  for (const c of L) c.key = keyOf(c.act);
   return L;
 }
 let lastCmdH = '',
@@ -330,14 +300,14 @@ export function refreshUI(force) {
   if (!G || G.state !== 'play') return;
   if (G.sel.some((e) => e.dead)) G.sel = G.sel.filter((e) => !e.dead);
   if (G.mode && G.mode.t === 'place' && !ownUnits().some((u) => u.kind === 'worker')) G.mode = null;
-  const sp = supply(0);
-  $('#vG').textContent = Math.floor(G.res[0][0]);
-  $('#vW').textContent = Math.floor(G.res[0][1]);
+  const sp = supply(ME);
+  $('#vG').textContent = Math.floor(G.res[ME][0]);
+  $('#vW').textContent = Math.floor(G.res[ME][1]);
   $('#vS').textContent = `${sp.used}/${sp.cap}`;
   $('#rS').classList.toggle('warn', sp.used >= sp.cap);
   $('#clock').textContent = fmtT(G.time);
   let idle = 0;
-  for (const e of G.ents) if (!e.dead && e.team === 0 && e.kind === 'worker' && e.order.t === 'idle') idle++;
+  for (const e of G.ents) if (!e.dead && own(e) && e.kind === 'worker' && e.order.t === 'idle') idle++;
   $('#nIdle').textContent = idle;
   const L = getCmds();
   G.cmdL = L;
@@ -360,7 +330,7 @@ export function refreshUI(force) {
   if (G.mode && G.mode.t === 'place')
     ht = G.lastTouch
       ? 'Glissez ou touchez pour déplacer le bâtiment, puis ✓ Placer'
-      : 'Clic gauche : placer · Maj : en placer plusieurs · Clic droit : annuler';
+      : `Clic gauche : placer · ${keyName(keyOf('mod.queue'))} : en placer plusieurs · Clic droit : annuler`;
   else if (G.mode && G.mode.t === 'target')
     ht =
       {
@@ -373,8 +343,9 @@ export function refreshUI(force) {
   hint.hidden = !ht;
   if (ht) hint.textContent = ht;
 }
-const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+export const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export function setSel(a) {
+  if (a.length) { bus.act(); selectSound(a); }
   G.sel = a;
   G.menu = 'main';
   if (G.mode && G.mode.t === 'target') G.mode = null;
@@ -423,7 +394,7 @@ function showTip(c, el) {
   if (T.c) h += `<p class="cost">Or ${T.c[0]}${T.c[1] ? ` · Bois ${T.c[1]}` : ''}${T.s ? ` · Ravitaillement ${T.s}` : ''}</p>`;
   if (T.st) h += `<p>${T.st}</p>`;
   h += `<p>${T.d}</p>`;
-  if (T.r && !hasBuilt(0, T.r)) h += `<p style="color:var(--bad)">Nécessite : ${DEF[T.r].name}</p>`;
+  if (T.r && !hasBuilt(ME, T.r)) h += `<p style="color:var(--bad)">Nécessite : ${DEF[T.r].name}</p>`;
   t.innerHTML = h;
   t.hidden = false;
   const r = el.getBoundingClientRect(),
@@ -449,99 +420,34 @@ export function segInit(id, attr, cur, cb) {
 // ---- Réglage des raccourcis ----
 let waiting = null;
 export const capturing = () => waiting;
-function note(t) {
-  $('#kNote').textContent = t;
-}
+const note = (t) => { $('#kNote').textContent = t; };
 function drawKeys() {
-  $('#keySeg').innerHTML =
-    Object.entries(PRESETS)
-      .map(([k, p]) => `<button data-p="${k}" class="${keys.preset === k ? 'on' : ''}">${p.name}</button>`)
-      .join('') + (keys.preset === 'perso' ? '<button class="on" disabled>Personnalisé</button>' : '');
+  $('#keySeg').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<button data-p="${k}" class="${keys.preset === k ? 'on' : ''}">${p.name}</button>`).join('') + (keys.preset === 'perso' ? '<button class="on" disabled>Personnalisé</button>' : '');
   const g = {};
-  for (const a of visibleActions()) (g[a.group] ||= []).push(a);
-  $('#kGrid').innerHTML =
-    Object.entries(g)
-      .map(
-        ([n, l]) =>
-          `<section><h3>${n}</h3>${l
-            .map((a) => {
-              const k = keyOf(a.id),
-                s = shadowed(a.id);
-              return `<div class="kr"><span>${a.label}${s.length ? `<small>Masqué dans : ${[...new Set(s.map((x) => (x.group === 'Grille' ? 'menu Bâtir' : x.group.toLowerCase())))].join(', ')}</small>` : ''}</span><button class="kc${waiting === a.id ? ' wait' : ''}${k ? '' : ' none'}" data-a="${a.id}" aria-label="Modifier ${a.label}">${waiting === a.id ? '…' : k ? esc(keyName(k)) : 'Aucune'}</button></div>`;
-            })
-            .join('')}</section>`,
-      )
-      .join('') +
-    (keys.grid
-      ? '<section><h3>Mode grille</h3><p class="st">Chaque bouton du panneau utilise la touche de sa case : une seule disposition à retenir pour les unités, les bâtiments et le menu Bâtir.</p></section>'
-      : '');
+  for (const a of ACTIONS) (g[a.group] ||= []).push(a);
+  $('#kGrid').innerHTML = Object.entries(g).map(([n, l]) => `<section><h3>${n}</h3>${l.map((a) => { const k = keyOf(a.id), w = waiting === a.id; return `<div class="kr"><span>${a.label}</span><button class="kc${w ? ' wait' : ''}${k ? '' : ' none'}" data-a="${a.id}" aria-label="Modifier ${a.label}, touche actuelle ${esc(keyName(k)) || 'aucune'}">${w ? '…' : k ? esc(keyName(k)) : 'Aucune'}</button></div>`; }).join('')}</section>`).join('');
 }
-export function openKeys() {
-  waiting = null;
-  note('Cliquez sur une touche, puis appuyez sur la nouvelle.');
-  drawKeys();
-  $('#ovKeys').hidden = false;
-  $('#kClose').focus();
-}
-export function closeKeys() {
-  waiting = null;
-  $('#ovKeys').hidden = true;
-  hooks.hideKeys();
-  if (G && G.state === 'play') refreshUI(true);
-}
+export function openKeys() { waiting = null; note('Cliquez sur une touche, puis appuyez sur la nouvelle.'); drawKeys(); $('#ovKeys').hidden = false; $('#kClose').focus(); }
+export function closeKeys() { waiting = null; $('#ovKeys').hidden = true; hooks.hideKeys(); if (G && G.state === 'play') refreshUI(true); }
 export function captureKey(e) {
   if (!waiting) return false;
-  e.preventDefault();
-  e.stopPropagation();
-  if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return true;
-  const a = ACTIONS.find((x) => x.id === waiting),
-    k = normKey(e);
-  if (e.key === 'Escape') {
-    waiting = null;
-    note('Modification annulée.');
-  } else if (e.key === 'Backspace' || e.key === 'Delete') {
-    keys.map[a.id] = '';
-    bind(a.id, '');
-    waiting = null;
-    note(`${a.label} : aucune touche.`);
-  } else if (RESERVED.test(k)) {
-    note(`${keyName(k)} est réservée (groupes, validation ou navigateur). Choisissez-en une autre.`);
-    return true;
-  } else {
-    const c = bind(a.id, k);
-    waiting = null;
-    note(
-      c.length
-        ? `${keyName(k)} affectée à « ${a.label} ». Libérée de : ${c.map((x) => x.label).join(', ')}.`
-        : `${keyName(k)} affectée à « ${a.label} ».`,
-    );
+  e.preventDefault(); e.stopPropagation();
+  const a = ACTIONS.find((x) => x.id === waiting), m = MODS[e.key], done = (t) => { waiting = null; note(t); drawKeys(); $(`[data-a="${a.id}"]`)?.focus(); };
+  if (a.mod) {
+    if (!m) return e.key === 'Escape' ? done('Modification annulée.') : note('Choisissez Maj, Ctrl ou Alt pour cette touche à maintenir.');
+    const c = bind(a.id, m);
+    return done(c.length ? `${keyName(m)} affectée. Libérée de : ${c.map((x) => x.label).join(', ')}.` : `${keyName(m)} affectée à « ${a.label} ».`);
   }
-  const id = a.id;
-  drawKeys();
-  $(`[data-a="${id}"]`)?.focus();
-  return true;
+  if (m || e.key === 'AltGraph') return;
+  if (e.key === 'Escape' && a.id !== 'sys.cancel') return done('Modification annulée.');
+  if (e.key === 'Delete') { bind(a.id, ''); return done(`${a.label} : aucune touche.`); }
+  const k = normKey(e);
+  if (RESERVED.test(k)) return note(`${keyName(k)} est réservée par le navigateur. Choisissez-en une autre.`);
+  const c = bind(a.id, k);
+  done(c.length ? `${keyName(k)} affectée à « ${a.label} ». Libérée de : ${c.map((x) => x.label).join(', ')}.` : `${keyName(k)} affectée à « ${a.label} ».`);
 }
-$('#kGrid').addEventListener('click', (e) => {
-  const b = e.target.closest('.kc');
-  if (!b) return;
-  waiting = b.dataset.a;
-  note('Appuyez sur la nouvelle touche. Échap : annuler, Suppr : aucune touche.');
-  drawKeys();
-  $(`[data-a="${waiting}"]`)?.focus();
-});
-$('#keySeg').addEventListener('click', (e) => {
-  const p = e.target.dataset?.p;
-  if (!p) return;
-  waiting = null;
-  applyPreset(p);
-  note(`Profil ${PRESETS[p].name} appliqué.`);
-  drawKeys();
-});
-$('#kReset').addEventListener('click', () => {
-  waiting = null;
-  applyPreset('azerty');
-  note('Profil AZERTY rétabli.');
-  drawKeys();
-});
+$('#kGrid').addEventListener('click', (e) => { const b = e.target.closest('.kc'); if (!b) return; waiting = b.dataset.a; note('Appuyez sur la nouvelle touche. Échap : annuler, Suppr : aucune touche.'); drawKeys(); $(`[data-a="${waiting}"]`)?.focus(); });
+$('#keySeg').addEventListener('click', (e) => { const p = e.target.dataset?.p; if (!p) return; waiting = null; applyPreset(p); note(`Profil ${PRESETS[p].name} appliqué.`); drawKeys(); });
+$('#kReset').addEventListener('click', () => { waiting = null; applyPreset('azerty'); note('Profil AZERTY rétabli.'); drawKeys(); });
 $('#kClose').addEventListener('click', closeKeys);
 document.querySelectorAll('[data-keys]').forEach((b) => b.addEventListener('click', openKeys));

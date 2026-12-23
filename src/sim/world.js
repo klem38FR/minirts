@@ -1,6 +1,6 @@
 // Boucle de simulation à pas fixe, création de partie, conditions de victoire.
 import { TS, DIFF } from '../config.js';
-import { G, setG, bus, expl, vis } from './state.js';
+import { G, setG, bus, EXPL, VIS } from './state.js';
 import { genMap } from './map.js';
 import { nearestFree, resetPathBudget } from './path.js';
 import { mkUnit, mkBuilding, updUnit, updBuilding, updProj, separate, updVis, rebuildGrid } from './core.js';
@@ -46,7 +46,7 @@ export function step(dt = STEP) {
   }
   if ((G.aiT -= dt) <= 0) {
     G.aiT = 1;
-    aiTick();
+    if (G.ai) aiTick();
   }
   if ((G.endT -= dt) <= 0) {
     G.endT = 1;
@@ -58,11 +58,11 @@ export function checkEnd() {
     a = G.ents.some((e) => !e.dead && e.team === 1 && e.isB);
   if (!a || !p) {
     G.state = 'end';
-    G.won = !a;
-    bus.end && bus.end(!a);
+    G.winner = a ? 1 : 0;
+    bus.end(G.winner);
   }
 }
-export function newState(diff, state) {
+export function newState(diff, state, mp = false) {
   return {
     state,
     diff,
@@ -89,18 +89,22 @@ export function newState(diff, state) {
     paused: false,
     box: null,
     groups: {},
-    alertT: -99,
+    alertT: [-99, -99],
+    mp,
+    remote: false,
+    wait: null,
+    snapAt: 0,
+    snapDt: 0.1,
     alertPos: null,
     lastTouch: false,
     shiftLock: false,
-    stats: { made: 0, kills: 0, lost: 0, razed: 0, gold: 0, wood: 0 },
-    ai: { att: new Set(), next: DIFF[diff].first, wave: DIFF[diff].wave, home: [56, 10] },
+    stats: [0, 1].map(() => ({ made: 0, kills: 0, lost: 0, razed: 0, gold: 0, wood: 0 })),
+    ai: mp ? null : { att: new Set(), next: DIFF[diff].first, wave: DIFF[diff].wave, home: [56, 10] },
   };
 }
 export function setupWorld(seed) {
   genMap(seed);
-  expl.fill(0);
-  vis.fill(0);
+  for (const a of [...VIS, ...EXPL]) a.fill(0);
   const gold = [
     [14, 53, 12000],
     [47, 8, 12000],
@@ -127,8 +131,8 @@ export function setupWorld(seed) {
   return h0;
 }
 
-export function createGame(diff, seed, state = 'play') {
-  const g = newState(diff, state);
+export function createGame(diff, seed, state = 'play', mp = false) {
+  const g = newState(diff, state, mp);
   setG(g);
   const hall = setupWorld(seed);
   rebuildGrid();

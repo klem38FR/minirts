@@ -91,5 +91,5 @@ test('partie longue : aucune position invalide, l’IA se développe puis l’em
     run(1);
     for (const e of G.ents) assert.ok(Number.isFinite(e.x + e.y + e.hp) && e.x >= 0 && e.y >= 0 && e.x <= MW * TS && e.y <= MH * TS);
   }
-  assert.equal(G.state, 'end'); assert.equal(G.won, false);
+  assert.equal(G.state, 'end'); assert.equal(G.winner, 1);
 });

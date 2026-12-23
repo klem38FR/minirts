@@ -23,6 +23,7 @@
       <div class="res" id="rS" title="Ravitaillement"><svg viewBox="0 0 20 20"><path d="M3 10 10 4l7 6v7H3z" fill="#9db06a"/><rect x="8" y="12" width="4" height="5" fill="#4b5a2c"/></svg><b id="vS">0/0</b></div>
       <div class="sp"></div>
       <span id="fps" hidden></span>
+      <span id="apm" title="Actions par minute, sur la dernière minute">0 APM</span>
       <span id="clock">0:00</span>
       <button class="tb" id="bQueue" title="Enchaîner les ordres (équivaut à Maj)" hidden><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h8M17 16l3 2-3 2"/></svg><span>File</span></button>
       <button class="tb" id="bEye" title="Vue à hauteur de tête"><svg viewBox="0 0 24 24"><path d="M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
@@ -34,7 +35,11 @@
     <div id="hint" hidden></div>
   </div>
   <div id="panel">
-    <canvas id="mini" width="256" height="256"></canvas>
+    <div id="miniBox">
+      <canvas id="mini" width="256" height="256"></canvas>
+      <button id="bRotL" title="Pivoter à gauche (maintenir)" aria-label="Pivoter la vue à gauche"><svg viewBox="0 0 24 24"><path d="M4 5v5h5M4.5 10a8 8 0 1 1-1 5"/></svg></button>
+      <button id="bRotR" title="Pivoter à droite (maintenir)" aria-label="Pivoter la vue à droite"><svg viewBox="0 0 24 24"><path d="M20 5v5h-5M19.5 10a8 8 0 1 0 1 5"/></svg></button>
+    </div>
     <div id="info"></div>
     <div id="cmds"></div>
   </div>
@@ -46,10 +51,19 @@
     <p class="eyebrow">Stratégie en temps réel</p>
     <h1>Terres de Braise</h1>
     <p class="lede">Récoltez l’or et le bois, bâtissez votre royaume et rasez le camp du Clan Écarlate avant qu’il ne rase le vôtre.</p>
-    <div class="field"><span class="lbl">Difficulté</span>
+    <label class="field"><span class="lbl">Votre pseudo</span><input data-pseudo id="mName" maxlength="20" autocomplete="nickname" spellcheck="false"></label>
+    <div class="field"><span class="lbl">Seul contre l’ordinateur</span>
       <div class="seg" id="diffSeg"><button data-d="facile">Facile</button><button data-d="normal" class="on">Normal</button><button data-d="difficile">Difficile</button></div>
     </div>
     <button class="big" id="bStart">Commencer la partie</button>
+    <div class="mp"><span class="lbl">À deux, en ligne</span>
+      <p id="mpOff" class="st" hidden></p>
+      <div id="mpOn" hidden>
+        <button class="alt" id="mpNew">Créer un salon</button>
+        <div class="join"><input id="mpCode" placeholder="Code, ex. KLM-PRS" maxlength="9" aria-label="Code du salon" autocomplete="off" spellcheck="false"><button class="alt" id="mpJoin">Rejoindre</button></div>
+        <p id="mpNote" class="kn" role="status"></p>
+      </div>
+    </div>
     <button class="alt" data-keys>Raccourcis clavier</button>
     <details class="help"><summary>Commandes et conseils</summary>
       <div class="cols">
@@ -58,10 +72,12 @@
           <li><b>Clic droit</b> : déplacer, attaquer, récolter</li>
           <li><b>Double-clic</b> : même type à l’écran</li>
           <li><b>Molette</b> : zoom, de la vue isométrique jusqu’à hauteur de tête</li>
-          <li><b>Clic molette + glisser</b> : déplacer la vue ; avec <b>Alt</b>, ou au ras du sol : pivoter</li>
+          <li><b>ZQSD</b>, flèches ou bords d’écran : déplacer la vue</li>
+          <li><b>Clic molette + glisser</b> : pivoter et incliner la vue, à toute hauteur. Avec <b>Maj</b> : la déplacer</li>
           <li><b>Maj + clic</b> : enchaîner des ordres (déplacements, constructions, attaques…)</li>
           <li><b>Ctrl+1…9</b> : créer un groupe, <b>1…9</b> : le rappeler</li>
-                    <li>Les lettres sur les boutons sont des raccourcis. Tous se modifient dans <b>Raccourcis clavier</b></li></ul></div>
+                    <li>Bâtiments : touches à droite de ZQSD (<b>E R T</b>, <b>F G H</b>, <b>C V</b>)</li>
+          <li>Les lettres sur les boutons sont des raccourcis. Tous se modifient dans <b>Raccourcis clavier</b></li></ul></div>
         <div><h3>Téléphone</h3><ul>
           <li><b>Toucher</b> une unité pour la sélectionner</li>
           <li><b>Toucher</b> le sol, un ennemi, un arbre ou la mine pour donner l’ordre</li>
@@ -87,17 +103,21 @@
   <div class="card">
     <p class="eyebrow">Partie en pause</p>
     <h2>Pause</h2>
-    <div class="field"><span class="lbl">Vitesse de jeu</span>
+    <p class="kn" id="pBy"></p>
+    <button class="big" id="bResume" style="margin-bottom:14px">Reprendre</button>
+    <label class="field"><span class="lbl">Votre pseudo</span><input data-pseudo id="pName" maxlength="20" autocomplete="nickname" spellcheck="false"></label>
+    <div class="field" data-solo><span class="lbl">Vitesse de jeu</span>
       <div class="seg" id="speedSeg"><button data-s="0.75">Lente</button><button data-s="1" class="on">Normale</button><button data-s="1.5">Rapide</button></div></div>
     <div class="field"><span class="lbl">Son</span>
-      <div class="seg" id="soundSeg"><button data-o="1" class="on">Activé</button><button data-o="0">Coupé</button></div></div>
+      <div class="seg" id="soundSeg"><button data-o="1" class="on">Activé</button><button data-o="0">Coupé</button></div>
+      <label class="vol">Effets et voix <input type="range" id="volFx" min="0" max="100"></label>
+      <label class="vol">Ambiance <input type="range" id="volAmb" min="0" max="100"></label></div>
     <div class="field"><span class="lbl">Qualité 3D</span>
       <div class="seg" id="qualSeg"><button data-q="auto" class="on">Auto</button><button data-q="haute">Haute</button><button data-q="basse">Basse</button></div></div>
     <div class="field"><span class="lbl">Compteur d’images par seconde</span>
       <div class="seg" id="fpsSeg"><button data-f="0" class="on">Masqué</button><button data-f="1">Affiché</button></div></div>
-    <button class="big" id="bResume">Reprendre</button>
     <button class="alt" data-keys>Raccourcis clavier</button>
-    <button class="alt" id="bRestart">Recommencer</button>
+    <button class="alt" id="bRestart" data-solo>Recommencer</button>
     <button class="alt" id="bQuit">Quitter vers le menu</button>
   </div>
 </div>
@@ -112,6 +132,32 @@
     <button class="alt" id="bMenu">Menu principal</button>
   </div>
 </div>
+<div id="ovLobby" class="ov" hidden>
+  <div class="card" role="dialog" aria-labelledby="lT">
+    <p class="eyebrow">Partie à deux</p>
+    <h2 id="lT">Salon <span id="lCode"></span></h2>
+    <div class="two"><button class="alt" id="lLink">Copier le lien d’invitation</button><button class="alt" id="lCopy">Copier le code</button></div>
+    <ul id="lList"></ul>
+    <label class="field"><span class="lbl">Votre pseudo</span><input data-pseudo id="lName" maxlength="20" autocomplete="nickname" spellcheck="false"></label>
+    <p class="st" id="lHelp"></p>
+    <p class="kn" id="lNote" role="status"></p>
+    <button class="big" id="lGo">Je suis prêt</button>
+    <button class="alt" data-keys>Choisir mes touches</button>
+    <button class="alt" id="lKick" hidden>Retirer ce joueur</button>
+    <button class="alt" id="lQuit">Quitter le salon</button>
+  </div>
+</div>
+
+<div id="ovWait" class="ov" hidden>
+  <div class="card" role="alertdialog" aria-labelledby="wT">
+    <p class="eyebrow">Partie suspendue</p>
+    <h2 id="wT"></h2>
+    <p class="lede" id="wL"></p>
+    <button class="big" id="wEnd" hidden>Terminer la partie (victoire par abandon)</button>
+    <button class="alt" id="wQuit">Quitter vers le menu</button>
+  </div>
+</div>
+
 <div id="ovKeys" class="ov" hidden>
   <div class="card keys" role="dialog" aria-labelledby="kT">
     <p class="eyebrow">Commandes</p>

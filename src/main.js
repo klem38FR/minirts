@@ -2,17 +2,21 @@
 import './style.css';
 import models from '../assets/models.bin.gz';
 import { MW, MH, NT, TS, DIFF, TREE, WATER } from './config.js';
-import { G, bus, terrain, expl, vis, bmap } from './sim/state.js';
+import { G, bus, terrain, expl, vis, bmap, tIdx, tileOf, ME, setMe, own, foe } from './sim/state.js';
 import { createGame, step, STEP } from './sim/world.js';
 import * as core from './sim/core.js';
-const { seeEnt } = core;
+const { seeEnt, seenBy } = core;
 import { ordPt } from './sim/commands.js';
 import { readPack } from './render/gl.js';
 import { createRenderer, BH } from './render/renderer.js';
 import { cam, updateCam, snapCam, project, viewQuad } from './render/camera.js';
 import { groundH } from './render/terrain.js';
-import { $, msg, refreshUI, setIcons, blankUI, resetUI, hideTip, segInit, coarse } from './ui.js';
-import { sfx, AU, initAudio } from './audio.js';
+import { $, msg, refreshUI, setIcons, blankUI, resetUI, hideTip, segInit, coarse, names } from './ui.js';
+import { sfx, world, scene, AU, volumes, initAudio, probe, REPERTOIRE } from './audio.js';
+import { apm } from './apm.js';
+import { multi, remote, sendCmd } from './multi.js';
+import { alpha, clientTick } from './net/sync.js';
+import { cleanName } from '../worker/room-core.js';
 import { loadKeys } from './keys.js';
 import { scrollCam, setControls } from './input.js';
 
@@ -20,7 +24,18 @@ let R = null, acc = 0, lastT = 0, uiT = 0, chosen = 'normal', qual = 'auto', sca
 const cv = $('#view'), ov = $('#ov2'), octx = ov.getContext('2d'), mini = $('#mini'), mctx = mini.getContext('2d');
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* indisponible */ } } };
 
-Object.assign(bus, { msg, sfx, ui: refreshUI, fx: (...a) => R.fx(...a), tree: (i) => { R.treeCut(i); mmDirty = true; }, built: (b) => R.built(b), end: endGame });
+const seesPx = (x, y) => G.reveal || vis[tIdx(tileOf(x), tileOf(y))];
+// Chaque événement va au joueur local s'il le concerne, et à l'invité quand on héberge (filtré par sa visibilité).
+Object.assign(bus, {
+  sfx, ui: refreshUI, act: () => apm.act(), send: sendCmd, end: endGame,
+  msg: (t, cls, team = ME) => (team === ME ? msg(t, cls) : remote('msg', t, cls)),
+  snd: (n, x, y, team) => { world(n, x, y, team); remote('snd', n, x, y, team); },
+  fx: (t, x, y, e) => { if (seesPx(x, y)) R.fx(t, x, y, e); remote('fx', t, x, y, e); },
+  tree: (i) => { R.treeCut(i); mmDirty = true; remote('tree', i); },
+  built: (b) => R.built(b),
+  decal: (d) => remote('decal', d),
+  alert: (team, x, y, big) => { if (team !== ME) return remote('alert', x, y, big); G.alertPos = { x, y }; if (big) { G.pings.push({ x, y, t: 3 }); sfx('alert'); } },
+});
 cam.blocked = (x, y, z) => { const i = ((z / 2) | 0) * MW + ((x / 2) | 0), id = bmap[i]; if (!id) return false; const b = G.byId.get(id); return !!b && y < BH[b.kind] * 0.7; };
 
 // ---- taille et qualité ----
@@ -55,7 +70,7 @@ function overlay(al) {
   for (const e of G.ents) {
     if (e.dead || e.inside || e.kind === 'mine') continue;
     const f = e.hp / e.maxhp, s = sel.has(e);
-    if ((!s && f >= 0.999) || (e.team === 1 && !seeEnt(e))) continue;
+    if ((!s && f >= 0.999) || (foe(e) && !seeEnt(e))) continue;
     const x = (e.isB ? e.x : e.px + (e.x - e.px) * al) / 16, z = (e.isB ? e.y : e.py + (e.y - e.py) * al) / 16;
     const p = project(x, groundH(x, z) + (e.isB ? Math.min(BH[e.kind], 9) * 0.86 : e.kind === 'knight' ? 2.75 : e.kind === 'catapult' ? 2.1 : 2.12), z);
     if (!p || p[2] > cam.dist + 60 || (cam.ground > 0.5 && p[2] > 38)) continue;
@@ -78,7 +93,7 @@ function drawMini() {
   mctx.imageSmoothingEnabled = true; mctx.drawImage(mm, 0, 0);
   for (const e of G.ents) {
     if (e.dead || e.inside) continue;
-    if (e.kind === 'mine') { if (!expl[e.ty * MW + e.tx]) continue; mctx.fillStyle = '#f2cf4a'; } else if (e.team === 1) { if (e.isB ? !e.seen : !seeEnt(e)) continue; mctx.fillStyle = '#ff4a3a'; } else mctx.fillStyle = G.sel.includes(e) ? '#d8ffe0' : '#5a9aff';
+    if (e.kind === 'mine') { if (!expl[e.ty * MW + e.tx]) continue; mctx.fillStyle = '#f2cf4a'; } else { if (foe(e) && (e.isB ? !seenBy(e) : !seeEnt(e))) continue; mctx.fillStyle = G.sel.includes(e) && own(e) ? '#d8ffe0' : e.team ? '#ff4a3a' : '#5a9aff'; }
     if (e.isB) mctx.fillRect(e.tx, e.ty, e.w, e.h); else mctx.fillRect(e.x / TS - 0.7, e.y / TS - 0.7, 1.4, 1.4);
   }
   mctx.strokeStyle = '#d3a748'; mctx.lineWidth = 0.6; mctx.strokeRect(0, 0, MW, MH);
@@ -89,15 +104,19 @@ function drawMini() {
 // ---- boucle ----
 export function frame(dt) {
   if (dirtySize) { dirtySize = false; resize(); }
-  if (G.state === 'play' && !G.paused) {
-    scrollCam(dt);
-    acc = Math.min(acc + dt * G.speed, STEP * 6);
-    while (acc >= STEP && G.state === 'play') { step(STEP); acc -= STEP; }
+  const live = G.state === 'play' && !G.paused && !G.wait;
+  if (live) {
+    scrollCam(dt); apm.tick(dt); multi.frame(dt);
+    if (G.remote) clientTick(dt);
+    else {
+      acc = Math.min(acc + dt * G.speed, STEP * 6);
+      while (acc >= STEP && G.state === 'play') { step(STEP); acc -= STEP; multi.tick(); }
+    }
   } else if (G.state === 'menu') { cam.yaw += dt * 0.03; cam.zoom = 0.44 + 0.05 * Math.sin(lastT / 9000); }
-  const al = acc / STEP;
+  const al = G.remote ? alpha(performance.now()) : acc / STEP;
   updateCam(dt, cv.clientWidth, cv.clientHeight);
-  R.render(dt, al, ordPt); overlay(al); drawMini();
-  if (G.state === 'play' && (uiT -= dt) <= 0) { uiT = 0.2; refreshUI(false); }
+  R.render(live || G.state === 'menu' ? dt : 0, al, ordPt); overlay(al); drawMini(); scene(dt);
+  if (G.state === 'play' && (uiT -= dt) <= 0) { uiT = 0.2; refreshUI(false); $('#apm').textContent = `${apm.now} APM`; }
 }
 function loop(now) {
   requestAnimationFrame(loop);
@@ -110,31 +129,61 @@ function loop(now) {
 }
 
 // ---- parties ----
-function startGame(diff, seed = (Math.random() * 2 ** 31) | 0) {
-  const h = createGame(diff, seed), mine = G;
+let pseudo = 'Joueur';
+/** Place la vue et l'interface pour la partie qui vient d'être créée. keep : retour après une coupure. */
+function enterGame(keep) {
+  const h = G.ents.find((e) => own(e) && e.kind === 'hall') || G.ents.find(own) || { x: 1024, y: 1024 };
+  G.homeYaw = ME ? (3 * Math.PI) / 4 : -Math.PI / 4;
   R.worldReady(); mmDirty = true; acc = 0;
-  Object.assign(cam, { x: h.x / 16 + 1, z: h.y / 16 - 1, zoom: coarse ? 0.42 : 0.36, yaw: -Math.PI / 4, look: 0, follow: null }); snapCam(); primeCam();
-  for (const o of ['#ovMenu', '#ovEnd', '#ovPause']) $(o).hidden = true;
-  G.lastTouch = coarse; resetUI(); $('#bQueue').classList.remove('on'); $('#bQueue').hidden = !coarse; refreshUI(true);
+  const s = ME ? -1 : 1;
+  if (!keep) { Object.assign(cam, { x: h.x / 16 + s, z: h.y / 16 - s, zoom: coarse ? 0.42 : 0.36, yaw: G.homeYaw, look: 0, follow: null }); snapCam(); }
+  primeCam();
+  for (const o of ['#ovMenu', '#ovEnd', '#ovPause', '#ovLobby', '#ovWait']) $(o).hidden = true;
+  G.lastTouch = coarse; G.speed = G.mp ? 1 : G.speed; resetUI(); $('#bQueue').classList.remove('on'); $('#bQueue').hidden = !coarse;
+  for (const e of document.querySelectorAll('[data-solo]')) e.hidden = G.mp;
+  $('#bQuit').textContent = G.mp ? 'Abandonner et quitter le salon' : 'Quitter vers le menu';
+  refreshUI(true);
+}
+function startGame(diff, seed = (Math.random() * 2 ** 31) | 0) {
+  setMe(0); createGame(diff, seed); names[0] = pseudo; names[1] = null; apm.reset(); enterGame(false);
+  const mine = G;
   msg('Envoyez vos paysans à la mine d’or et dans la forêt.');
   // Rattaché à cette partie : le conseil n'apparaît plus dans une partie relancée entre-temps.
   setTimeout(() => { if (G === mine && G.state === 'play') msg('Construisez des fermes pour augmenter le ravitaillement.'); }, 9000);
   store.set('tdb-diff', diff);
 }
 function menuWorld() {
-  createGame('normal', 1234567, 'menu'); G.reveal = true; R.worldReady(); mmDirty = true;
+  setMe(0); createGame('normal', 1234567, 'menu'); G.reveal = true; R.worldReady(); mmDirty = true;
   Object.assign(cam, { x: 20, z: 104, zoom: 0.44, yaw: -Math.PI / 4, look: 0, follow: null }); snapCam(); primeCam(); blankUI();
 }
-function pause() { if (!G || G.state !== 'play') return; G.paused = true; hideTip(); $('#ovPause').hidden = false; $('#bResume').focus(); }
-function resume() { if (!G) return; G.paused = false; $('#ovPause').hidden = true; }
+function toMenu() { for (const o of ['#ovPause', '#ovEnd', '#ovWait']) $(o).hidden = true; menuWorld(); if ($('#ovLobby').hidden) $('#ovMenu').hidden = false; }
+function showPause(on, by) {
+  $('#ovPause').hidden = !on; $('#pBy').textContent = by ? `Pause demandée par ${by}. Chacun de vous peut reprendre.` : ''; $('#pName').value = pseudo;
+  if (on) { hideTip(); $('#bResume').focus(); }
+}
+function pause() { if (!G || G.state !== 'play' || G.paused || G.wait) return; if (G.mp) return multi.pause(true); G.paused = true; sfx('pause'); showPause(true); }
+function resume() { if (!G || !G.paused) return; if (G.mp) return multi.pause(false); G.paused = false; sfx('resume'); showPause(false); }
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
-function endGame(win) {
-  sfx(win ? 'done' : 'alert');
+function endGame(winner, why) {
+  G.state = 'end';
+  const win = winner === ME, S = G.stats, f = multi.foeApm, a = 1 - ME;
+  multi.ended(winner); showPause(false); hideTip(); sfx(win ? 'win' : 'lose');
   $('#endT').textContent = win ? 'Victoire' : 'Défaite'; $('#endT').className = win ? 'win' : 'lose';
-  $('#endL').textContent = win ? 'Le camp du Clan Écarlate est réduit en cendres. Vos terres sont en paix.' : 'Votre dernier bâtiment est tombé. Le Clan Écarlate règne sur ces terres.';
-  const S = G.stats;
-  $('#endS').innerHTML = [['Durée', fmt(G.time)], ['Difficulté', G.diff], ['Unités formées', S.made], ['Ennemis éliminés', S.kills], ['Bâtiments ennemis détruits', S.razed], ['Unités perdues', S.lost], ['Or récolté', S.gold], ['Bois récolté', S.wood]].map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');
+  $('#endL').textContent = why || (G.mp ? (win ? `Le dernier bâtiment de ${names[a]} est tombé.` : `${names[a]} a rasé votre dernier bâtiment.`) : win ? 'Le camp du Clan Écarlate est réduit en cendres. Vos terres sont en paix.' : 'Votre dernier bâtiment est tombé. Le Clan Écarlate règne sur ces terres.');
+  const rows = [['Durée', fmt(G.time)], ['Actions par minute (moyenne)', apm.avg, f[0]], ['Actions par minute (pointe)', apm.peak, f[1]], ['Unités formées', 'made'], ['Ennemis éliminés', 'kills'], ['Bâtiments détruits', 'razed'], ['Unités perdues', 'lost'], ['Or récolté', 'gold'], ['Bois récolté', 'wood']];
+  const t = $('#endS'); t.replaceChildren(); t.classList.toggle('duo', G.mp);
+  const cell = (v, c) => { const s = document.createElement('span'); s.textContent = v; if (c) s.className = c; t.append(s); };
+  if (G.mp) { cell(''); cell(names[ME], ME ? 'rd' : 'bl'); cell(names[a], ME ? 'bl' : 'rd'); }
+  for (const [l, v, w] of rows) { const k = typeof v === 'string' && S[0] && v in S[0]; cell(l); cell(k ? S[ME][v] : v); if (G.mp) cell(k ? S[a][v] : w ?? ''); }
+  $('#bAgain').textContent = G.mp && multi.on ? 'Retour au salon' : 'Rejouer';
+  $('#bAgain').hidden = G.mp && !multi.on;
   $('#ovEnd').hidden = false;
+}
+function setPseudo(v) {
+  pseudo = cleanName(v); store.set('tdb-pseudo', pseudo);
+  for (const i of document.querySelectorAll('[data-pseudo]')) if (i !== document.activeElement) i.value = pseudo;
+  if (G && G.state === 'play') names[ME] = pseudo;
+  multi.rename(pseudo);
 }
 
 async function boot() {
@@ -152,24 +201,35 @@ async function boot() {
   const q = store.get('tdb-qualite'); setQual(['auto', 'haute', 'basse'].includes(q) ? q : 'auto');
   segInit('#diffSeg', 'd', chosen, (v) => (chosen = v));
   segInit('#speedSeg', 's', '1', (v) => { if (G) G.speed = +v; });
-  segInit('#soundSeg', 'o', '1', (v) => { AU.on = v === '1'; });
+  segInit('#soundSeg', 'o', '1', (v) => { AU.on = v === '1'; volumes(); });
+  for (const [id, k] of [['#volFx', 'fx'], ['#volAmb', 'amb']]) {
+    const v = parseFloat(store.get('tdb-vol-' + k)); if (v >= 0 && v <= 1) AU[k] = v;
+    $(id).value = AU[k] * 100; $(id).addEventListener('input', () => { AU[k] = $(id).value / 100; volumes(); store.set('tdb-vol-' + k, AU[k]); });
+    $(id).addEventListener('change', () => { if (k === 'fx') sfx('o.rally'); });
+  }
+  setPseudo(store.get('tdb-pseudo') || 'Joueur');
+  for (const i of document.querySelectorAll('[data-pseudo]')) i.addEventListener('change', () => { setPseudo(i.value); i.value = pseudo; });
+  R.onBeat((n, e) => world(n, e.x, e.y, e.team));
   segInit('#fpsSeg', 'f', '0', (v) => ($('#fps').hidden = v === '0'));
   segInit('#qualSeg', 'q', qual, setQual);
   setControls({ pause, resume });
   $('#bStart').addEventListener('click', () => { initAudio(); startGame(chosen); });
   $('#bResume').addEventListener('click', resume);
   $('#bRestart').addEventListener('click', () => startGame(G.diff));
-  $('#bAgain').addEventListener('click', () => startGame(G.diff));
-  for (const [b, o] of [['#bQuit', '#ovPause'], ['#bMenu', '#ovEnd']]) $(b).addEventListener('click', () => { $(o).hidden = true; menuWorld(); $('#ovMenu').hidden = false; });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && G && G.state === 'play' && !G.paused) pause(); });
+  $('#bAgain').addEventListener('click', () => { if (G.mp) { toMenu(); multi.lobby(); } else startGame(G.diff); });
+  $('#bQuit').addEventListener('click', () => { if (G.mp) multi.quit(); toMenu(); });
+  $('#bMenu').addEventListener('click', () => { if (G.mp) multi.quit(); toMenu(); });
+  // Onglet masqué : le navigateur fige l'affichage, donc la partie se met en pause, pour les deux joueurs.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#loadT').textContent = 'La carte graphique a interrompu l’affichage. Rechargez la page.'; $('#load').hidden = false; });
   // Redimensionner vide les canevas : on attend l'image suivante pour éviter un éclair noir.
   new ResizeObserver(() => (dirtySize = true)).observe(cv);
   resize(); menuWorld();
   $('#load').hidden = true;
+  multi.init({ enter: enterGame, menu: toMenu, end: endGame, pseudo: () => pseudo, pause: showPause });
   const dbg = new URLSearchParams(location.search);
   if (dbg.has('fps')) $('#fps').hidden = false;
-  if (dbg.has('debug')) window.__tdb = { get G() { return G; }, R, cam, startGame, step, frame, snapCam, bus, core };
+  if (dbg.has('debug')) window.__tdb = { get G() { return G; }, R, cam, startGame, step, frame, snapCam, bus, core, apm, probe, REPERTOIRE, multi };
   if (!dbg.has('stop')) requestAnimationFrame((t) => { lastT = t; loop(t); });
 }
 boot();

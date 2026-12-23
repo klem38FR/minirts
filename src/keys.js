@@ -1,81 +1,98 @@
-// Raccourcis clavier configurables : table des actions, profils, conflits, enregistrement local.
+// Raccourcis configurables : table des actions, profils, conflits, enregistrement local.
 const STORE = 'tdb-touches';
-// ctx : panneaux où l'action est active. '*' = partout. Deux actions ne se gênent que si leurs contextes se croisent.
-const A = (id, label, group, ctx, def) => ({ id, label, group, ctx, def });
-const BLD = ['hall', 'barracks', 'workshop', 'forge', 'depot', 'chantier'];
+// ctx : panneaux où l'action est active, '*' = partout. mod : touche à maintenir. alt : seconde touche d'une même action.
+const A = (id, label, group, ctx, def, x) => ({ id, label, group, ctx, def, ...x });
+const ALL = ['*'], BLD = ['hall', 'barracks', 'workshop', 'forge', 'depot', 'chantier'];
+// Disposition AZERTY : ZQSD déplace la vue, les touches juste à droite (E R T / F G H / C V B) pilotent les bâtiments.
 export const ACTIONS = [
-  A('cam.up', 'Avancer la vue', 'Caméra', ['*'], 'ArrowUp'),
-  A('cam.down', 'Reculer la vue', 'Caméra', ['*'], 'ArrowDown'),
-  A('cam.left', 'Vue vers la gauche', 'Caméra', ['*'], 'ArrowLeft'),
-  A('cam.right', 'Vue vers la droite', 'Caméra', ['*'], 'ArrowRight'),
-  A('cam.rotl', 'Pivoter à gauche', 'Caméra', ['*'], 'I'),
-  A('cam.rotr', 'Pivoter à droite', 'Caméra', ['*'], 'O'),
-  A('cam.in', 'Zoom avant', 'Caméra', ['*'], 'PageUp'),
-  A('cam.out', 'Zoom arrière', 'Caméra', ['*'], 'PageDown'),
-  A('cam.eye', 'Vue à hauteur de tête', 'Caméra', ['*'], 'V'),
-  A('cam.follow', 'Suivre l’unité choisie', 'Caméra', ['*'], 'G'),
-  A('cam.reset', 'Vue isométrique d’origine', 'Caméra', ['*'], 'Home'),
-  A('sel.army', 'Toute l’armée', 'Sélection', ['*'], 'Q'),
-  A('sel.idle', 'Paysan inactif suivant', 'Sélection', ['*'], '.'),
-  A('sel.hall', 'Hôtel de ville suivant', 'Sélection', ['*'], 'N'),
-  A('sel.alert', 'Aller à la dernière alerte', 'Sélection', ['*'], 'Space'),
-  A('sys.queue', 'Enchaîner les ordres (bascule)', 'Sélection', ['*'], 'U'),
-  A('sys.pause', 'Menu pause', 'Sélection', ['*'], 'F10'),
+  A('cam.up', 'Avancer', 'Déplacement de la vue', ALL, 'Z'),
+  A('cam.left', 'Gauche', 'Déplacement de la vue', ALL, 'Q'),
+  A('cam.down', 'Reculer', 'Déplacement de la vue', ALL, 'S'),
+  A('cam.right', 'Droite', 'Déplacement de la vue', ALL, 'D'),
+  A('cam.up2', 'Avancer (2e touche)', 'Déplacement de la vue', ALL, 'ArrowUp', { alt: 'cam.up' }),
+  A('cam.left2', 'Gauche (2e touche)', 'Déplacement de la vue', ALL, 'ArrowLeft', { alt: 'cam.left' }),
+  A('cam.down2', 'Reculer (2e touche)', 'Déplacement de la vue', ALL, 'ArrowDown', { alt: 'cam.down' }),
+  A('cam.right2', 'Droite (2e touche)', 'Déplacement de la vue', ALL, 'ArrowRight', { alt: 'cam.right' }),
+  A('cam.rotl', 'Pivoter à gauche', 'Caméra', ALL, 'I'),
+  A('cam.rotr', 'Pivoter à droite', 'Caméra', ALL, 'O'),
+  A('cam.tup', 'Incliner vers l’horizon', 'Caméra', ALL, 'L'),
+  A('cam.tdn', 'Incliner vers le sol', 'Caméra', ALL, 'K'),
+  A('cam.in', 'Zoom avant', 'Caméra', ALL, 'PageUp'),
+  A('cam.out', 'Zoom arrière', 'Caméra', ALL, 'PageDown'),
+  A('cam.eye', 'Vue à hauteur de tête', 'Caméra', ALL, 'W'),
+  A('cam.follow', 'Suivre l’unité choisie', 'Caméra', ALL, 'J'),
+  A('cam.reset', 'Vue d’origine', 'Caméra', ALL, 'Home'),
+  A('sel.army', 'Toute l’armée', 'Sélection', ALL, 'Tab'),
+  A('sel.idle', 'Paysan inactif suivant', 'Sélection', ALL, '.'),
+  A('sel.hall', 'Hôtel de ville suivant', 'Sélection', ALL, 'N'),
+  A('sel.alert', 'Aller à la dernière alerte', 'Sélection', ALL, 'Space'),
+  ...Array.from({ length: 9 }, (_, i) => A('grp.' + (i + 1), `Groupe ${i + 1}`, 'Groupes', ALL, 'Digit' + (i + 1))),
+  A('mod.group', 'Maintenir : créer un groupe, même type', 'Groupes', ALL, 'Ctrl', { mod: 1 }),
+  A('mod.queue', 'Maintenir : enchaîner, ajouter', 'Ordres', ALL, 'Shift', { mod: 1 }),
+  A('sys.queue', 'Enchaîner (bascule)', 'Ordres', ALL, 'U'),
+  A('sys.place', 'Valider le placement', 'Ordres', ALL, 'Enter'),
+  A('sys.cancel', 'Annuler, désélectionner', 'Ordres', ALL, 'Escape'),
+  A('sys.pause', 'Pause', 'Ordres', ALL, 'F10'),
   A('u.move', 'Déplacer', 'Unités', ['unit'], 'M'),
-  A('u.stop', 'Stop', 'Unités', ['unit'], 'S'),
+  A('u.stop', 'Stop', 'Unités', ['unit'], 'X'),
   A('u.attack', 'Attaquer', 'Unités', ['unit'], 'A'),
   A('u.hold', 'Tenir la position', 'Unités', ['unit'], 'H'),
   A('u.gather', 'Récolter', 'Unités', ['unit'], 'R'),
   A('u.build', 'Bâtir', 'Unités', ['unit'], 'B'),
   A('u.return', 'Rapporter la charge', 'Unités', ['unit'], 'T'),
-  A('b.worker', 'Former un paysan', 'Bâtiments', ['hall'], 'P'),
-  A('b.soldier', 'Former un lancier', 'Bâtiments', ['barracks'], 'L'),
-  A('b.archer', 'Former un archer', 'Bâtiments', ['barracks'], 'A'),
-  A('b.knight', 'Former un cavalier', 'Bâtiments', ['barracks'], 'C'),
-  A('b.catapult', 'Construire une catapulte', 'Bâtiments', ['workshop'], 'K'),
-  A('b.upAtk', 'Lames trempées', 'Bâtiments', ['forge'], 'L'),
-  A('b.upArm', 'Cottes de mailles', 'Bâtiments', ['forge'], 'M'),
-  A('b.upPick', 'Pioches', 'Bâtiments', ['depot'], 'P'),
-  A('b.upAxe', 'Haches', 'Bâtiments', ['depot'], 'H'),
-  A('b.rally', 'Point de ralliement', 'Bâtiments', ['hall', 'barracks', 'workshop'], 'R'),
-  A('b.cancel', 'Annuler / retirer de la file', 'Bâtiments', BLD, 'X'),
-  ...['A', 'Z', 'E', 'Q', 'S', 'D', 'W', 'X', 'C'].map((k, i) => A('slot.' + (i + 1), `Case ${i + 1} (ligne ${((i / 3) | 0) + 1}, colonne ${(i % 3) + 1})`, 'Grille', ['build'], k)),
+  A('c.hall', 'Hôtel de ville', 'Construire', ['build'], 'E'),
+  A('c.farm', 'Ferme', 'Construire', ['build'], 'R'),
+  A('c.barracks', 'Caserne', 'Construire', ['build'], 'T'),
+  A('c.depot', 'Dépôt', 'Construire', ['build'], 'F'),
+  A('c.tower', 'Tour de garde', 'Construire', ['build'], 'G'),
+  A('c.forge', 'Forge', 'Construire', ['build'], 'H'),
+  A('c.workshop', 'Atelier', 'Construire', ['build'], 'C'),
+  A('c.back', 'Retour', 'Construire', ['build'], 'V'),
+  A('b.worker', 'Former un paysan', 'Bâtiments', ['hall'], 'E'),
+  A('b.soldier', 'Former un lancier', 'Bâtiments', ['barracks'], 'E'),
+  A('b.archer', 'Former un archer', 'Bâtiments', ['barracks'], 'R'),
+  A('b.knight', 'Former un cavalier', 'Bâtiments', ['barracks'], 'T'),
+  A('b.catapult', 'Construire une catapulte', 'Bâtiments', ['workshop'], 'E'),
+  A('b.upAtk', 'Lames trempées', 'Bâtiments', ['forge'], 'E'),
+  A('b.upArm', 'Cottes de mailles', 'Bâtiments', ['forge'], 'R'),
+  A('b.upPick', 'Pioches', 'Bâtiments', ['depot'], 'E'),
+  A('b.upAxe', 'Haches', 'Bâtiments', ['depot'], 'R'),
+  A('b.rally', 'Point de ralliement', 'Bâtiments', ['hall', 'barracks', 'workshop'], 'F'),
+  A('b.cancel', 'Annuler, retirer de la file', 'Bâtiments', BLD, 'G'),
 ];
 const BY = new Map(ACTIONS.map((a) => [a.id, a]));
-const QW = { 'slot.1': 'Q', 'slot.2': 'W', 'slot.3': 'E', 'slot.4': 'A', 'slot.5': 'S', 'slot.6': 'D', 'slot.7': 'Z', 'slot.8': 'X', 'slot.9': 'C' };
 export const PRESETS = {
-  azerty: { name: 'AZERTY', grid: false, map: {} },
-  qwerty: { name: 'QWERTY', grid: false, map: QW },
-  grille: { name: 'Grille AZERTY', grid: true, map: { 'sel.army': 'F' } },
-  grilleq: { name: 'Grille QWERTY', grid: true, map: { ...QW, 'sel.army': 'F' } },
+  azerty: { name: 'AZERTY', map: {} },
+  qwerty: { name: 'QWERTY', map: { 'cam.up': 'W', 'cam.left': 'A', 'cam.eye': 'Z', 'u.attack': 'Q' } },
+  fleches: { name: 'Flèches', map: { 'cam.up': '', 'cam.left': '', 'cam.down': '', 'cam.right': '', 'u.stop': 'S' } },
 };
-export const keys = { preset: 'azerty', grid: false, map: {} };
-
-export function normKey(e) {
-  let k;
-  if (/^(Digit|Numpad)/.test(e.code)) k = e.code;
-  else if (e.key && e.key.length === 1 && e.key !== ' ') k = e.key.toUpperCase();
-  else k = e.code || e.key;
-  return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + k;
-}
-const NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'Espace', PageUp: 'Pg préc.', PageDown: 'Pg suiv.', Home: 'Origine', End: 'Fin', Insert: 'Inser', Delete: 'Suppr', Tab: 'Tab', Enter: 'Entrée', Backspace: 'Retour' };
-export const keyName = (k) => (!k ? '' : k.replace(/[^+]+$/, (x) => NAMES[x] || x.replace(/^Digit/, '').replace(/^Numpad/, 'Pavé ')));
+export const MODS = { Shift: 'Shift', Control: 'Ctrl', Meta: 'Ctrl', Alt: 'Alt' };
+export const keys = { preset: 'azerty', map: {} };
 export const keyOf = (id) => keys.map[id] || '';
-const usable = (a) => !keys.grid || !['Unités', 'Bâtiments'].includes(a.group);
-export const visibleActions = () => ACTIONS.filter(usable);
-
-/** Actions en conflit réel (même touche, même panneau). */
+/** Le modificateur affecté à une action (« mod.queue », « mod.group ») est-il enfoncé ? */
+export function held(e, id) {
+  const m = keyOf(id);
+  return m === 'Shift' ? e.shiftKey : m === 'Ctrl' ? e.ctrlKey || e.metaKey : m === 'Alt' ? e.altKey : false;
+}
+/** Touche sans modificateur. Les chiffres sont lus par position : pas besoin de Maj sur un clavier AZERTY. */
+export function baseKey(e) {
+  if (/^(Digit|Numpad)/.test(e.code)) return e.code;
+  if (e.key && e.key.length === 1 && e.key !== ' ') return e.key.toUpperCase();
+  return e.code || e.key;
+}
+export function normKey(e) {
+  const g = keyOf('mod.queue');
+  return ((e.ctrlKey || e.metaKey) && g !== 'Ctrl' ? 'Ctrl+' : '') + (e.altKey && g !== 'Alt' ? 'Alt+' : '') + baseKey(e);
+}
+const NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'Espace', PageUp: 'Pg préc.', PageDown: 'Pg suiv.', Home: 'Origine', End: 'Fin', Insert: 'Inser', Delete: 'Suppr', Enter: 'Entrée', Backspace: 'Retour', Escape: 'Échap', Shift: 'Maj' };
+export const keyName = (k) => (!k ? '' : k.replace(/[^+]+$/, (x) => NAMES[x] || x.replace(/^Digit/, '').replace(/^Numpad/, 'Pavé ')));
+/** Une action globale gêne tout le monde ; deux panneaux distincts peuvent partager une touche. */
 export function conflicts(id, k) {
-  const a = BY.get(id);
-  return visibleActions().filter((b) => b.id !== id && k && keyOf(b.id) === k && (b.ctx.some((c) => a.ctx.includes(c))));
+  const a = BY.get(id), any = (x) => x.ctx[0] === '*';
+  return k ? ACTIONS.filter((b) => b.id !== id && keyOf(b.id) === k && (any(a) || any(b) || b.ctx.some((c) => a.ctx.includes(c)))) : [];
 }
-/** Actions globales masquées par un panneau : autorisé, mais signalé. */
-export function shadowed(id) {
-  const a = BY.get(id), k = keyOf(id);
-  if (!k || a.ctx[0] !== '*') return [];
-  return visibleActions().filter((b) => b.ctx[0] !== '*' && (keyOf(b.id) === k));
-}
-export const RESERVED = /^(Escape|Enter|(Ctrl\+)?Digit[1-9]|(Ctrl\+)?Numpad\d|Shift|Control|Alt|Meta|OS|CapsLock|F5|F11|F12|Dead|Unidentified)/;
+// Touches que le navigateur ou le système interceptent.
+export const RESERVED = /^(Ctrl\+)?(Alt\+)?(F5|F11|F12|CapsLock|Dead|Unidentified|Process|ContextMenu|OSLeft|OSRight|MetaLeft|MetaRight)$|^Ctrl\+(W|T|N)$/;
 /** Affecte une touche. Les actions en conflit sont libérées et renvoyées. */
 export function bind(id, k) {
   const c = conflicts(id, k);
@@ -85,30 +102,18 @@ export function bind(id, k) {
   save();
   return c;
 }
-export function applyPreset(p) {
-  const P = PRESETS[p];
-  keys.preset = p;
-  keys.grid = P.grid;
-  keys.map = Object.fromEntries(ACTIONS.map((a) => [a.id, P.map[a.id] ?? a.def]));
-  save();
-}
-function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ v: 1, ...keys })); } catch { /* stockage indisponible */ }
-}
+const fill = (p) => { keys.map = Object.fromEntries(ACTIONS.map((a) => [a.id, PRESETS[p].map[a.id] ?? a.def])); keys.preset = p; };
+export function applyPreset(p) { fill(p); save(); }
+function save() { try { localStorage.setItem(STORE, JSON.stringify({ v: 2, ...keys })); } catch { /* stockage indisponible */ } }
 export function loadKeys() {
-  applyDefault();
+  fill('azerty');
   try {
     const s = JSON.parse(localStorage.getItem(STORE) || 'null');
-    if (!s || s.v !== 1) return;
-    keys.preset = PRESETS[s.preset] ? s.preset : 'perso';
-    keys.grid = !!s.grid;
+    if (!s || s.v !== 2) return; // l'ancienne disposition (v1) n'est pas compatible avec ZQSD
+    if (PRESETS[s.preset]) return fill(s.preset);
+    keys.preset = 'perso';
     for (const a of ACTIONS) if (typeof s.map?.[a.id] === 'string') keys.map[a.id] = s.map[a.id];
   } catch { /* réglages illisibles : profil par défaut */ }
 }
-function applyDefault() {
-  keys.preset = 'azerty'; keys.grid = false;
-  keys.map = Object.fromEntries(ACTIONS.map((a) => [a.id, a.def]));
-}
-/** Action globale pour une touche donnée. */
-export const globalAction = (k) => ACTIONS.find((a) => a.ctx[0] === '*' && keyOf(a.id) === k)?.id;
-applyDefault();
+export function globalAction(k) { const a = k && ACTIONS.find((a) => a.ctx[0] === '*' && !a.mod && keyOf(a.id) === k); return a ? a.alt || a.id : undefined; }
+fill('azerty');

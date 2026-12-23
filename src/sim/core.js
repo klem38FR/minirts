@@ -1,6 +1,6 @@
 // Règles du jeu : ordres, combat, construction, séparation, visibilité.
 import { TS, MW, MH, NT, GRASS, TREE, DEF, UPG, BARM, B_ARM } from '../config.js';
-import { G, bus, terrain, wood, bmap, stump, vis, expl, clamp, tIdx, tileOf } from './state.js';
+import { G, bus, terrain, wood, bmap, stump, VIS, EXPL, ME, clamp, tIdx, tileOf } from './state.js';
 import {
   passable,
   findPath,
@@ -67,7 +67,7 @@ export function armOf(t) {
 }
 export function carryAmt(u, type) {
   const b = 10 * 1.1 ** lvl(u.team, type === 'g' ? 'upPick' : 'upAxe');
-  return Math.round(b * (u.team === 1 ? G.cfg.mult : 1));
+  return Math.round(b * (G.ai && u.team === 1 ? G.cfg.mult : 1));
 }
 export function newEnt(o) {
   o.id = G.nid++;
@@ -132,7 +132,7 @@ export function mkBuilding(kind, team, tx, ty, done) {
     rally: null,
     cd: 0,
     flash: 0,
-    seen: false,
+    seen: 0,
     gold: 0,
   });
   for (let y = ty; y < ty + d.h; y++) for (let x = tx; x < tx + d.w; x++) bmap[tIdx(x, y)] = b.id;
@@ -162,15 +162,20 @@ export function rectDist(u, tx, ty, w, h) {
     cy = clamp(u.y, y0, y0 + h * TS);
   return Math.hypot(u.x - cx, u.y - cy) - u.r * 0.5;
 }
-export function seeEnt(e) {
-  if (e.team === 0) return true;
+export function seeEnt(e, t = ME) {
+  if (e.team === t) return true;
+  const vis = VIS[t];
   if (e.isB) {
     for (let y = e.ty; y < e.ty + e.h; y++) for (let x = e.tx; x < e.tx + e.w; x++) if (vis[tIdx(x, y)]) return true;
     return false;
   }
   return !!vis[tIdx(tileOf(e.x), tileOf(e.y))];
 }
-export const canSee = (team, e) => team !== 0 || seeEnt(e);
+// L'IA joue sans brouillard ; deux joueurs humains sont logés à la même enseigne.
+export const canSee = (team, e) => (G.ai && team === 1) || seeEnt(e, team);
+export const seenBy = (e, t = ME) => !!((e.seen >> t) & 1);
+const tell = (team, t, cls) => bus.msg(t, cls, team);
+const cue = (n, e) => bus.snd(n, e.x, e.y, e.team);
 export function atkOf(u, t) {
   const d = DEF[u.kind];
   return (d.atk || 0) + (!u.isB ? lvl(u.team, 'upAtk') : 0) + (t && d.bonus && d.bonus === t.kind ? 1 : 0);
@@ -205,8 +210,8 @@ export function refund(team, c, f = 1) {
   G.res[team][0] += Math.round(c[0] * f);
   G.res[team][1] += Math.round(c[1] * f);
 }
-export function lackMsg(c) {
-  return G.res[0][0] < c[0] ? 'Pas assez d’or.' : 'Pas assez de bois.';
+export function lackMsg(c, team = ME) {
+  return G.res[team][0] < c[0] ? 'Pas assez d’or.' : 'Pas assez de bois.';
 }
 export function nearestDrop(u) {
   let b = null,
@@ -301,7 +306,7 @@ export function findEnemy(u, rad) {
   near(u.x, u.y, rad + 16, (e) => {
     if (e.dead || e.team === u.team || e.inside) return;
     const dd = edgeDist(u, e);
-    if (dd > rad || (u.team === 0 && !seeEnt(e))) return;
+    if (dd > rad || !canSee(u.team, e)) return;
     const sc = dd + (e.kind === 'worker' ? TS : 0);
     if (sc < bs) {
       bs = sc;
@@ -311,7 +316,7 @@ export function findEnemy(u, rad) {
   for (const e of blds) {
     if (e.dead || e.team === u.team || e.team === 2) continue;
     const dd = edgeDist(u, e);
-    if (dd > rad || (u.team === 0 && !seeEnt(e))) continue;
+    if (dd > rad || !canSee(u.team, e)) continue;
     const sc = dd + (DEF[e.kind].atk ? 2 : 5) * TS;
     if (sc < bs) {
       bs = sc;
@@ -329,7 +334,7 @@ export function strike(u, t, d) {
     else {
       hurt(t, atkOf(u, t), u);
       bus.fx('spark', t.x, t.y, t);
-      if (seeEnt(t) || u.team === 0) bus.sfx('hit');
+      cue(t.isB ? 'hitB' : u.kind === 'knight' ? 'hitK' : u.kind === 'worker' ? 'hitW' : 'hit', t);
     }
   }
 }
@@ -493,7 +498,8 @@ export function gather(u, o, dt, d) {
     }
     if (edgeDist(u, dr) <= 22) {
       G.res[u.team][u.carry.t === 'g' ? 0 : 1] += u.carry.n;
-      if (u.team === 0) G.stats[u.carry.t === 'g' ? 'gold' : 'wood'] += u.carry.n;
+      G.stats[u.team][u.carry.t === 'g' ? 'gold' : 'wood'] += u.carry.n;
+      cue(u.carry.t === 'g' ? 'dropG' : 'dropW', u);
       u.carry = null;
       o.ph = 'go';
       o.drop = null;
@@ -644,7 +650,7 @@ export function build(u, o, dt, d) {
     if (moveAlong(u, dt, d.spd) && rectDist(u, tx, ty, dd.w, dd.h) > 22) {
       approach(u, dt, d.spd, tx * TS, ty * TS, dd.w * TS, dd.h * TS);
       if (u.fail > 6) {
-        if (u.team === 0) bus.msg('Le chantier est inaccessible.', 'bad');
+        tell(u.team, 'Le chantier est inaccessible.', 'bad');
         setOrder(u, { t: 'idle' });
       }
     }
@@ -652,17 +658,14 @@ export function build(u, o, dt, d) {
   }
   if (!b) {
     if (!canPlace(o.kind, tx, ty, u.team, false, u)) {
-      if (u.team === 0) {
-        bus.msg('Emplacement bloqué : construction annulée.', 'bad');
-        bus.sfx('err');
-      }
+      tell(u.team, 'Emplacement bloqué : construction annulée.', 'bad');
       setOrder(u, { t: 'idle' });
       return;
     }
     o.paid = false;
     b = mkBuilding(o.kind, u.team, tx, ty, false);
     o.b = b;
-    bus.built(b);
+    if (seeEnt(b)) bus.built(b);
     pushOut(b);
   }
   u.working = true;
@@ -678,10 +681,8 @@ export function build(u, o, dt, d) {
   }
 }
 export function onBuilt(b) {
-  if (b.team === 0) {
-    bus.msg(`${DEF[b.kind].name} : construction terminée.`, 'good');
-    bus.sfx('done');
-  }
+  tell(b.team, `${DEF[b.kind].name} : construction terminée.`, 'good');
+  cue('built', b);
 }
 export function pushOut(b) {
   for (const e of G.ents) {
@@ -707,7 +708,7 @@ export function canPlace(kind, tx, ty, team, checkExpl, builder) {
     for (let x = tx; x < tx + d.w; x++) {
       const i = tIdx(x, y);
       if (terrain[i] !== GRASS || bmap[i]) return false;
-      if (checkExpl && !expl[i]) return false;
+      if (checkExpl && !EXPL[team][i]) return false;
     }
   for (const e of G.ents) {
     if (e.dead || e.isB || e.team === team || e.inside) continue;
@@ -731,10 +732,8 @@ export function updBuilding(b, dt) {
       b.queue.shift();
       if (UPG[k]) {
         G.upg[b.team][k] = lvl(b.team, k) + 1;
-        if (b.team === 0) {
-          bus.msg(`${UPG[k].name} niveau ${G.upg[b.team][k]} : recherche terminée.`, 'good');
-          bus.sfx('done');
-        }
+        tell(b.team, `${UPG[k].name} niveau ${G.upg[b.team][k]} : recherche terminée.`, 'good');
+        cue('study', b);
       } else spawnFrom(b, k);
     }
   }
@@ -777,10 +776,8 @@ export function spawnFrom(b, k) {
       }
   if (!best) best = nearestFree(b.tx, b.ty + b.h) || [b.tx, b.ty + b.h];
   const u = mkUnit(k, b.team, (best[0] + 0.5) * TS, (best[1] + 0.5) * TS);
-  if (b.team === 0) {
-    G.stats.made++;
-    bus.sfx('ready');
-  }
+  G.stats[b.team].made++;
+  cue('ready.' + k, b);
   if (b.rally) {
     const R = b.rally;
     if (k === 'worker' && R.mine && !R.mine.dead) setOrder(u, { t: 'gather', mine: R.mine, ph: 'go' });
@@ -812,7 +809,7 @@ export function shoot(src, t, d) {
     splash: d.splash || 0,
     bonusB: d.bonusB || 1,
   });
-  if (src.team === 0 || seeEnt(src)) bus.sfx(d.proj === 'stone' ? 'throw' : 'arrow');
+  cue(d.proj === 'stone' ? 'throw' : 'arrow', src);
 }
 export function updProj(dt) {
   for (const p of G.proj) {
@@ -836,7 +833,7 @@ export function updProj(dt) {
           if (dd <= p.splash * TS) hurt(e, p.dmg * (e.isB ? p.bonusB : 1) * (dd > TS * 0.5 ? 0.6 : 1), p.att);
         }
         bus.fx('impact', p.tx, p.ty);
-        if (seeEnt({ team: 1, isB: false, x: p.tx, y: p.ty })) bus.sfx('boom');
+        bus.snd('boom', p.tx, p.ty, 2);
       }
     }
   }
@@ -847,7 +844,7 @@ export function hurt(t, amount, att) {
   const dmg = (amount * (0.85 + Math.random() * 0.15) * 100) / (100 + armOf(t));
   t.hp -= dmg;
   t.flash = 0.12;
-  if (t.team === 0) alertAt(t);
+  alertAt(t);
   if (att && !att.dead && att.team !== t.team) react(t, att);
   if (t.hp <= 0) kill(t, att);
 }
@@ -879,31 +876,35 @@ export function kill(e, att) {
   if (e.isB) {
     freeB(e);
     if (e.kind !== 'mine') {
-      G.decals.push({ k: 'rubble', x: e.x, y: e.y, w: e.w, t: 30, id: e.id, team: e.team });
+      decal({ k: 'rubble', x: e.x, y: e.y, w: e.w, t: 30, id: e.id, team: e.team });
       bus.fx('collapse', e.x, e.y, e);
-      if (e.team === 0 || e.seen) bus.sfx('boom');
-    } else if (e.team !== 0 && expl[tIdx(e.tx, e.ty)]) bus.msg('Une mine d’or est épuisée.');
+      bus.snd('collapse', e.x, e.y, e.team);
+    } else for (const t of [0, 1]) if (EXPL[t][tIdx(e.tx, e.ty)]) tell(t, 'Une mine d’or est épuisée.');
   } else {
     clearQ(e);
     const bo = e.order;
     if (bo.t === 'build' && !bo.b && bo.paid) refund(e.team, DEF[bo.kind].cost);
-    G.decals.push({ k: 'corpse', kind: e.kind, x: e.x, y: e.y, dir: e.dir, t: 12, at: G.time, team: e.team, id: e.id });
-    if (e.team === 0 || seeEnt(e)) bus.sfx('die');
+    decal({ k: 'corpse', kind: e.kind, x: e.x, y: e.y, dir: e.dir, t: 12, at: G.time, team: e.team, id: e.id });
+    cue(e.kind === 'knight' ? 'dieK' : e.kind === 'catapult' ? 'collapse' : 'die', e);
   }
-  if (e.team === 1 && !e.isB && att && att.team === 0) G.stats.kills++;
-  if (e.team === 1 && e.isB) G.stats.razed++;
-  if (e.team === 0 && !e.isB) G.stats.lost++;
+  if (e.team === 2) return;
+  if (!e.isB) {
+    G.stats[e.team].lost++;
+    if (att && att.team === 1 - e.team) G.stats[1 - e.team].kills++;
+  } else G.stats[1 - e.team].razed++;
+}
+function decal(d) {
+  G.decals.push(d);
+  bus.decal(d);
 }
 export function alertAt(t) {
-  if (G.time - G.alertT > 12) {
-    G.alertT = G.time;
-    G.alertPos = { x: t.x, y: t.y };
-    bus.msg('Vous êtes attaqué !', 'bad');
-    bus.sfx('alert');
-    G.pings.push({ x: t.x, y: t.y, t: 3 });
-  } else if (G.time - G.alertT > 3) {
-    G.alertPos = { x: t.x, y: t.y };
-  }
+  if (t.team === 2) return;
+  const dt = G.time - G.alertT[t.team];
+  if (dt > 12) {
+    G.alertT[t.team] = G.time;
+    tell(t.team, 'Vous êtes attaqué !', 'bad');
+    bus.alert(t.team, t.x, t.y, true);
+  } else if (dt > 3) bus.alert(t.team, t.x, t.y, false);
 }
 // ---- Séparation des unités ----
 export function separate() {
@@ -965,26 +966,30 @@ export function separate() {
 }
 // ---- Visibilité ----
 export function updVis() {
-  vis.fill(0);
-  for (const e of G.ents) {
-    if (e.dead || e.team !== 0) continue;
-    const d = DEF[e.kind];
-    const s = d.sight + (e.isB ? e.w / 2 : 0);
-    const cx = e.x / TS,
-      cy = e.y / TS;
-    for (let y = Math.max(0, Math.floor(cy - s)); y <= Math.min(MH - 1, Math.ceil(cy + s)); y++)
-      for (let x = Math.max(0, Math.floor(cx - s)); x <= Math.min(MW - 1, Math.ceil(cx + s)); x++) {
-        if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= s * s) {
-          const i = y * MW + x;
-          vis[i] = 1;
-          expl[i] = 1;
-        }
+  // Contre l'IA, seul le camp du joueur compte. Chez l'invité, seul le sien est connu.
+  for (const t of G.remote || G.ai ? [ME] : [0, 1]) {
+    const vis = VIS[t],
+      expl = EXPL[t];
+    vis.fill(0);
+    for (const e of G.ents) {
+      if (e.dead || e.team !== t) continue;
+      const s = DEF[e.kind].sight + (e.isB ? e.w / 2 : 0),
+        cx = e.x / TS,
+        cy = e.y / TS,
+        y1 = Math.min(MH - 1, Math.ceil(cy + s)),
+        x1 = Math.min(MW - 1, Math.ceil(cx + s));
+      for (let y = Math.max(0, Math.floor(cy - s)); y <= y1; y++)
+        for (let x = Math.max(0, Math.floor(cx - s)); x <= x1; x++)
+          if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= s * s) vis[y * MW + x] = expl[y * MW + x] = 1;
+    }
+    if (G.reveal) {
+      vis.fill(1);
+      expl.fill(1);
+    }
+    for (const e of G.ents) if (e.isB && e.team !== t && !seenBy(e, t) && seeEnt(e, t)) {
+        e.seen |= 1 << t;
+        if (t === ME && e.team !== 2) bus.built(e);
       }
   }
-  if (G.reveal) {
-    vis.fill(1);
-    expl.fill(1);
-  }
   G.visV++;
-  for (const e of G.ents) if (e.isB && !e.seen && e.team !== 0 && seeEnt(e)) e.seen = true;
 }

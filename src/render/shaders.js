@@ -133,11 +133,19 @@ void main(){
  if(m==16)col+=c*vec3(1.1,1.25,.35)*pow(max(dot(-V,L),0.),3.)*sh*.9;
  vec3 F0=mix(vec3(spec),c,metal);float nh=max(dot(N,H),0.),a=rough*rough,a2=a*a,dn=nh*nh*(a2-1.)+1.;float D=a2/(3.14159*dn*dn);float fr=pow(1.-max(dot(N,V),0.),5.);
  col+=min(D*.25/max(.15,mix(max(nl,0.)*max(dot(N,V),0.),1.,.35)),18.)*F0*max(nl,0.)*sunC*sh;
- vec3 r=reflect(-V,N);col+=mix(mix(vec3(.13,.12,.09),sky(r)*1.05,smoothstep(-.25,.35,r.y)),amb(r),rough)*(F0+(max(vec3(1.-rough),F0)-F0)*fr)*ao*(metal>0.?1.25:.8);
+ vec3 r=reflect(-V,N);col+=mix(mix(vec3(.13,.12,.09),sky(r)*1.05,smoothstep(-.25,.35,r.y)),amb(r),rough)*(F0+(max(vec3(1.-rough),F0)-F0)*fr)*ao*(metal>0.?1.25:m==16?.12:.8);
  col=mix(col,c,emis);
  col=mix(col,vec3(1.,.93,.85),vI.z*.07);col=mix(col,uTint.rgb,uTint.a);
  o=vec4(finish(col,vW),uAlpha);
 }`;
+
+// Silhouette des unités cachées derrière un bâtiment.
+export const silFS = `#version 300 es
+precision highp float;precision highp int;
+in vec3 vW,vN,vR,vRN;in vec4 vC;flat in ivec2 vM;flat in vec4 vI;flat in vec3 vX;out vec4 o;
+${COMMON}
+void main(){vec3 N=normalize(vN),V=normalize(uEye-vW);float r=pow(1.-abs(dot(N,V)),1.6);
+ vec3 c=vI.x>.5&&vI.x<1.5?vec3(1.,.34,.24):vec3(.45,.80,1.);o=vec4(mix(c,vec3(1.),r*.6),.62+.36*r);}`;
 
 export const terrVS = (depth) => `#version 300 es
 precision highp float;layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aS;

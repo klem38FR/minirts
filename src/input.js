@@ -1,14 +1,14 @@
 // Souris, tactile et clavier. Traduit les gestes en ordres de jeu.
 import { TS, MW, MH, DEF, TREE } from './config.js';
-import { G, terrain, expl, tIdx, bus } from './sim/state.js';
-import { seeEnt } from './sim/core.js';
+import { G, terrain, expl, tIdx, bus, own, foe } from './sim/state.js';
+import { seeEnt, seenBy } from './sim/core.js';
 import { ownUnits, ownBlds, smart, setRally, doTarget, cancelMode, moveGhost, confirmPlace, placeOk, treeAt } from './sim/commands.js';
 import { cam, project, ray, groundAt, zoomAt, panCam, clampCam } from './render/camera.js';
 import { BH } from './render/renderer.js';
 import { groundH } from './render/terrain.js';
 import { $, setSel, refreshUI, hideTip, msg, captureKey, capturing, closeKeys, hooks, coarse } from './ui.js';
 import { sfx, initAudio } from './audio.js';
-import { normKey, globalAction, keyOf } from './keys.js';
+import { normKey, baseKey, globalAction, keyOf, held as mod } from './keys.js';
 
 const cv = $('#view'), mini = $('#mini');
 const ptrs = new Map();
@@ -20,7 +20,7 @@ function pick(sx, sy) {
   let best = null, bd = 1e9;
   const tol = G.lastTouch ? 16 : 5;
   for (const e of G.ents) {
-    if (e.dead || e.isB || e.inside || (e.team === 1 && !seeEnt(e))) continue;
+    if (e.dead || e.isB || e.inside || (foe(e) && !seeEnt(e))) continue;
     const x = e.x / 16, z = e.y / 16, h = e.kind === 'knight' ? 1.4 : 0.9, p = project(x, groundH(x, z) + h, z);
     if (!p) continue;
     const s = cam.focal / p[2], rx = (e.r / 16) * s * 0.9, ry = h * s;
@@ -32,7 +32,7 @@ function pick(sx, sy) {
   const { o, d } = ray(sx, sy);
   bd = 1e9;
   for (const e of G.ents) {
-    if (e.dead || !e.isB || (e.team === 1 && !e.seen) || (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)])) continue;
+    if (e.dead || !e.isB || (foe(e) && !seenBy(e)) || (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)])) continue;
     const g = groundH(e.x / 16, e.y / 16), m = 0.25;
     const lo = [e.tx * 2 + m, g, e.ty * 2 + m], hi = [(e.tx + e.w) * 2 - m, g + Math.min(BH[e.kind] * 0.72, 6) * (e.done ? 1 : 0.4 + 0.6 * e.prog), (e.ty + e.h) * 2 - m];
     let a = 0, b = 1e9;
@@ -59,14 +59,14 @@ function aim(sx, sy) {
 }
 const onScreen = (e) => { const x = e.x / 16, z = e.y / 16, p = project(x, groundH(x, z) + 0.8, z); return p && p[0] >= 0 && p[0] <= cam.W && p[1] >= 0 && p[1] <= cam.H; };
 function selectSame(e) {
-  const a = G.ents.filter((o) => !o.dead && !o.inside && o.team === e.team && o.kind === e.kind && (o.team === 0 || seeEnt(o)) && onScreen(o));
+  const a = G.ents.filter((o) => !o.dead && !o.inside && o.team === e.team && o.kind === e.kind && (own(o) || seeEnt(o)) && onScreen(o));
   setSel(a.length ? a : [e]);
 }
 function boxSelect(b, add) {
   const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
   const us = [], bl = [];
   for (const e of G.ents) {
-    if (e.dead || e.team !== 0 || e.inside) continue;
+    if (e.dead || !own(e) || e.inside) continue;
     const x = e.x / 16, z = e.y / 16, p = project(x, groundH(x, z) + (e.isB ? 1 : 0.8), z);
     if (!p || p[0] < x0 - 4 || p[0] > x1 + 4 || p[1] < y0 - 4 || p[1] > y1 + 4 || (cam.ground > 0.6 && p[2] > 45)) continue;
     (e.isB ? bl : us).push(e);
@@ -75,7 +75,6 @@ function boxSelect(b, add) {
     // Cadre mixte : les combattants d'abord, sans emmener les paysans au front.
     const mil = us.filter((u) => u.kind !== 'worker');
     setSel(add ? [...new Set([...ownUnits(), ...us])] : mil.length ? mil : us);
-    sfx('sel');
   } else if (!add) setSel(bl.slice(0, 1));
 }
 function leftClick(sx, sy, shift, ctrl) {
@@ -88,25 +87,22 @@ function leftClick(sx, sy, shift, ctrl) {
   if (!e) { if (!shift) setSel([]); return; }
   const dbl = now - lastTap.t < 350 && lastTap.id === e.id;
   lastTap = { t: now, id: e.id };
-  if ((dbl || ctrl) && (!e.isB || e.team === 0)) selectSame(e);
-  else if (shift && e.team === 0 && !e.isB) { const s = ownUnits(); setSel(s.includes(e) ? s.filter((x) => x !== e) : [...s, e]); }
+  if ((dbl || ctrl) && (!e.isB || own(e))) selectSame(e);
+  else if (shift && own(e) && !e.isB) { const s = ownUnits(); setSel(s.includes(e) ? s.filter((x) => x !== e) : [...s, e]); }
   else setSel([e]);
-  sfx('sel');
 }
 function tap(sx, sy) {
   const w = aim(sx, sy), e = pick(sx, sy);
   if (G.mode) { if (G.mode.t === 'place') { moveGhost(w.x, w.y); refreshUI(true); } else doTarget(w.x, w.y, false, e); return; }
   const own = ownUnits(), now = performance.now(), dbl = e && now - lastTap.t < 380 && lastTap.id === e.id;
   lastTap = { t: now, id: e ? e.id : 0 };
-  if (e && e.team === 0) {
+  if (e && own(e)) {
     const ws = own.length && own.some((u) => u.kind === 'worker');
     if (e.isB && !G.sel.includes(e) && ((ws && !e.done) || (e.done && DEF[e.kind].drop && own.some((u) => u.carry) && own.every((u) => u.kind === 'worker')))) return smart(own, w.x, w.y, false, e);
-    dbl ? selectSame(e) : setSel([e]);
-    return sfx('sel');
+    return dbl ? selectSame(e) : setSel([e]);
   }
   if (own.length) return smart(own, w.x, w.y, false, e);
   setSel(e ? [e] : []);
-  if (e) sfx('sel');
 }
 function rightClick(sx, sy, sh) {
   if (G.mode) return cancelMode();
@@ -115,7 +111,7 @@ function rightClick(sx, sy, sh) {
   const b = ownBlds();
   if (b.length && b[0].done && DEF[b[0].kind].train) setRally(w.x, w.y, e);
 }
-const live = () => G && G.state === 'play' && !G.paused;
+const live = () => G && G.state === 'play' && !G.paused && !G.wait;
 const drag = (x0, y0, x1, y1) => {
   if (cam.ground > 0.45) return panCam(-(x1 - x0) / Math.min(cam.ppm, 200), (y1 - y0) / Math.min(cam.ppm, 200) * 1.6);
   const a = groundAt(x0, y0), b = groundAt(x1, y1);
@@ -132,8 +128,8 @@ cv.addEventListener('pointerdown', (e) => {
   G.lastTouch = e.pointerType !== 'mouse';
   hideTip();
   if (!G.lastTouch) {
-    if (e.button === 2) { ptrs.delete(e.pointerId); return rightClick(p.x, p.y, e.shiftKey); }
-    gest = e.button === 1 ? { mode: e.altKey || cam.zoom > 0.8 ? 'orbit' : 'pan', id: p.id } : { mode: 'press', id: p.id, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
+    if (e.button === 2) { ptrs.delete(e.pointerId); return rightClick(p.x, p.y, mod(e, 'mod.queue')); }
+    gest = e.button === 1 ? { mode: mod(e, 'mod.queue') ? 'pan' : 'orbit', id: p.id } : { mode: 'press', id: p.id, shift: mod(e, 'mod.queue'), ctrl: mod(e, 'mod.group') };
     return;
   }
   if (ptrs.size >= 2) return startPinch();
@@ -211,8 +207,8 @@ mini.addEventListener('pointerdown', (e) => {
   if (!live()) return;
   e.preventDefault();
   const p = miniPos(e);
-  if (e.button === 2) { const us = ownUnits(); if (us.length) smart(us, p.x, p.y, e.shiftKey, null); else if (ownBlds().length) setRally(p.x, p.y, null); return; }
-  if (G.mode && G.mode.t === 'target') return doTarget(p.x, p.y, e.shiftKey, null);
+  if (e.button === 2) { const us = ownUnits(); if (us.length) smart(us, p.x, p.y, mod(e, 'mod.queue'), null); else if (ownBlds().length) setRally(p.x, p.y, null); return; }
+  if (G.mode && G.mode.t === 'target') return doTarget(p.x, p.y, mod(e, 'mod.queue'), null);
   go(p.x, p.y); miniDrag = true;
   try { mini.setPointerCapture(e.pointerId); } catch { /* idem */ }
 });
@@ -224,11 +220,12 @@ hooks.place = () => { const m = G.mouse && G.mouse.in && !G.lastTouch ? G.mouse 
 // ---- clavier ----
 const held = new Set();
 function cycle(list, key) { if (!list.length) return null; G[key] = ((G[key] ?? -1) + 1) % list.length; return list[G[key]]; }
-export function selectIdle() { const w = cycle(G.ents.filter((e) => !e.dead && e.team === 0 && e.kind === 'worker' && e.order.t === 'idle'), 'idleI'); if (!w) return msg('Aucun paysan inactif.'); setSel([w]); go(w.x, w.y); sfx('sel'); }
-export function selectArmy() { const a = G.ents.filter((e) => !e.dead && e.team === 0 && !e.isB && e.kind !== 'worker'); if (!a.length) return msg('Aucune unité militaire.'); setSel(a); sfx('sel'); }
+export function selectIdle() { const w = cycle(G.ents.filter((e) => !e.dead && own(e) && e.kind === 'worker' && e.order.t === 'idle'), 'idleI'); if (!w) return msg('Aucun paysan inactif.'); setSel([w]); go(w.x, w.y); }
+export function selectArmy() { const a = G.ents.filter((e) => !e.dead && own(e) && !e.isB && e.kind !== 'worker'); if (!a.length) return msg('Aucune unité militaire.'); setSel(a); }
 /** Bascule entre la vue d'ensemble et la hauteur de tête, derrière l'unité choisie s'il y en a une. */
 export function toggleEye() {
-  if (cam.zoom > 0.92) { const b = eyeBack || { zoom: 0.35, yaw: -Math.PI / 4 }; cam.follow = null; cam.zoom = b.zoom; cam.yaw = b.yaw; cam.look = 0; return; }
+  sfx('eye');
+  if (cam.zoom > 0.92) { const b = eyeBack || { zoom: 0.35, yaw: G.homeYaw }; cam.follow = null; cam.zoom = b.zoom; cam.yaw = b.yaw; cam.look = 0; return; }
   eyeBack = { zoom: cam.zoom, yaw: cam.yaw };
   const u = ownUnits()[0];
   if (u && !u.inside) { cam.follow = u; let d = u.dir - cam.yaw; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; cam.yaw += d; }
@@ -242,49 +239,48 @@ export function toggleQueue() {
   refreshUI(true);
 }
 const ACT = {
+  'sys.cancel': () => { if (G.mode) cancelMode(); else if (G.menu !== 'main') { G.menu = 'main'; refreshUI(true); } else if (G.sel.length) setSel([]); else ctl.pause(); },
+  'sys.place': (e) => { if (G.mode && G.mode.t === 'place') confirmPlace(mod(e, 'mod.queue')); },
   'cam.eye': toggleEye, 'sel.army': selectArmy, 'sel.idle': selectIdle, 'sys.queue': toggleQueue, 'sys.pause': () => ctl.pause(),
   'cam.follow': () => { const u = ownUnits()[0]; cam.follow = cam.follow ? null : u || null; msg(cam.follow ? 'La vue suit l’unité.' : 'Suivi arrêté.'); },
-  'cam.reset': () => { cam.follow = null; cam.zoom = 0.35; cam.yaw = -Math.PI / 4; cam.look = 0; },
-  'sel.hall': () => { const h = cycle(G.ents.filter((e) => !e.dead && e.team === 0 && e.kind === 'hall'), 'hallI'); if (h) { setSel([h]); go(h.x, h.y); } },
+  'cam.reset': () => { cam.follow = null; cam.zoom = 0.35; cam.yaw = G.homeYaw; cam.look = 0; },
+  'sel.hall': () => { const h = cycle(G.ents.filter((e) => !e.dead && own(e) && e.kind === 'hall'), 'hallI'); if (h) { setSel([h]); go(h.x, h.y); } },
   'sel.alert': () => { const p = G.alertPos || G.sel[0]; if (p) go(p.x, p.y); },
 };
+const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '');
 addEventListener('keydown', (e) => {
   if (capturing()) return captureKey(e);
+  if (typing(e)) return;
   if (!$('#ovKeys').hidden) { if (e.key === 'Escape') closeKeys(); return; }
   if (!G || G.state !== 'play') return;
-  const k = normKey(e), act = globalAction(k);
-  if (G.paused) { if (act === 'sys.pause' || e.key === 'Escape') { e.preventDefault(); ctl.resume(); } return; }
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    if (G.mode) cancelMode(); else if (G.menu !== 'main') { G.menu = 'main'; refreshUI(true); } else if (G.sel.length) setSel([]); else ctl.pause();
-    return;
-  }
-  if (e.key === 'Enter' && G.mode && G.mode.t === 'place') { e.preventDefault(); return confirmPlace(e.shiftKey); }
-  // Groupes : lecture du code physique, donc chiffres sans Maj sur un clavier AZERTY.
-  const dg = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
-  if (dg && !e.altKey) { e.preventDefault(); return group(dg[1], e.ctrlKey || e.metaKey, e.shiftKey); }
+  const k = normKey(e), b = baseKey(e);
+  // Les modificateurs « groupe » et « enchaîner » se combinent avec les touches de groupe.
+  const act = /^grp\./.test(globalAction(b)) ? globalAction(b) : globalAction(k);
+  if (G.paused || G.wait) { if (act === 'sys.pause' || act === 'sys.cancel') { e.preventDefault(); ctl.resume(); } return; }
+  if (act?.startsWith('grp.')) { e.preventDefault(); return group(act.slice(4), mod(e, 'mod.group'), mod(e, 'mod.queue')); }
+  if (act === 'sys.place' && !(G.mode && G.mode.t === 'place') && e.target?.tagName === 'BUTTON') return; // Entrée active le bouton choisi
   const c = (G.cmdL || []).find((c) => c.key && c.key === k);
   if (c) { e.preventDefault(); if (!e.repeat) c.fn(); return; }
   if (!act) return;
   e.preventDefault();
-  if (ACT[act]) { if (!e.repeat) ACT[act](); } else held.add(act), (heldCode[e.code] = act);
+  if (ACT[act]) { if (!e.repeat) ACT[act](e); } else { held.add(act); heldCode[e.code] = act; }
 });
 const heldCode = {};
 addEventListener('keyup', (e) => {
   if (heldCode[e.code]) { held.delete(heldCode[e.code]); delete heldCode[e.code]; }
-  if (e.key === 'Shift' && G && G.mode && G.mode.t === 'place' && G.placedQ) { G.mode = null; G.placedQ = false; G.menu = 'main'; refreshUI(true); }
+  if (!mod(e, 'mod.queue') && G && G.mode && G.mode.t === 'place' && G.placedQ) { G.mode = null; G.placedQ = false; G.menu = 'main'; refreshUI(true); }
 });
 addEventListener('blur', () => held.clear());
 function group(k, set, add) {
   if (set) {
-    const s = G.sel.filter((x) => !x.dead && x.team === 0);
-    if (s.length) { G.groups[k] = s; msg(`Groupe ${k} : ${s.length} élément${s.length > 1 ? 's' : ''}.`); }
+    const s = G.sel.filter((x) => !x.dead && own(x));
+    if (s.length) { G.groups[k] = s; bus.act(); sfx('group'); msg(`Groupe ${k} : ${s.length} élément${s.length > 1 ? 's' : ''}.`); }
     return;
   }
   const g = (G.groups[k] || []).filter((x) => !x.dead);
   if (!g.length) return;
   const t = performance.now();
-  if (add) return setSel([...new Set([...G.sel.filter((x) => x.team === 0), ...g])]);
+  if (add) return setSel([...new Set([...G.sel.filter((x) => own(x)), ...g])]);
   if (g.length === G.sel.length && g.every((x) => G.sel.includes(x)) && t - (G.grpT || 0) < 400) go(g[0].x, g[0].y);
   G.grpT = t;
   setSel(g);
@@ -294,6 +290,7 @@ export function scrollCam(dt) {
   let dx = 0, dy = 0;
   if (held.has('cam.left')) dx -= s; if (held.has('cam.right')) dx += s; if (held.has('cam.up')) dy += s; if (held.has('cam.down')) dy -= s;
   if (held.has('cam.rotl')) cam.yaw -= dt * 1.7; if (held.has('cam.rotr')) cam.yaw += dt * 1.7;
+  if (held.has('cam.tup')) cam.look -= dt * 0.8; if (held.has('cam.tdn')) cam.look += dt * 0.8;
   if (held.has('cam.in')) zoomAt(cam.W / 2, cam.H / 2, dt * 0.6); if (held.has('cam.out')) zoomAt(cam.W / 2, cam.H / 2, -dt * 0.6);
   const m = G.mouse;
   if (m && m.in && m.type === 'mouse' && !gest && document.hasFocus() && cam.ground < 0.5) {
@@ -305,6 +302,11 @@ export function scrollCam(dt) {
 $('#bIdle').addEventListener('click', () => { if (live()) selectIdle(); });
 $('#bArmy').addEventListener('click', () => { if (live()) selectArmy(); });
 $('#bEye').addEventListener('click', () => { if (live()) toggleEye(); });
+// Boutons de rotation (souris ou doigt), à maintenir
+for (const [b, a] of [['#bRotL', 'cam.rotl'], ['#bRotR', 'cam.rotr']]) {
+  $(b).addEventListener('pointerdown', (e) => { e.preventDefault(); initAudio(); held.add(a); });
+  for (const t of ['pointerup', 'pointerleave', 'pointercancel']) $(b).addEventListener(t, () => held.delete(a));
+}
 $('#bPause').addEventListener('click', () => ctl.pause());
 $('#bQueue').addEventListener('click', () => { if (live()) toggleQueue(); });
 if (coarse) $('#bQueue').hidden = false;
