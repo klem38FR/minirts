@@ -5,6 +5,7 @@ import { genMap } from './map.js';
 import { nearestFree, resetPathBudget } from './path.js';
 import { mkUnit, mkBuilding, updUnit, updBuilding, updProj, separate, updVis, rebuildGrid } from './core.js';
 import { aiTick } from './ai.js';
+import { newStats, newHist, sample } from './stats.js';
 export const STEP = 1 / 30;
 export function step(dt = STEP) {
   G.time += dt;
@@ -49,6 +50,7 @@ export function step(dt = STEP) {
     G.aiT = 1;
     if (G.ai) aiTick();
   }
+  sample();
   if ((G.endT -= dt) <= 0) {
     G.endT = 1;
     checkEnd();
@@ -62,6 +64,7 @@ export function checkEnd() {
   if (!a || !p) {
     G.state = 'end';
     G.winner = a ? 1 : 0;
+    sample(true);
     bus.end(G.winner);
   }
 }
@@ -103,7 +106,8 @@ export function newState(diff, state, mp = false) {
     alertPos: null,
     lastTouch: false,
     shiftLock: false,
-    stats: [0, 1].map(() => ({ made: 0, kills: 0, lost: 0, razed: 0, gold: 0, wood: 0 })),
+    stats: newStats(),
+    hist: newHist(),
     ai: mp ? null : { att: new Set(), next: DIFF[diff].first, wave: DIFF[diff].wave, home: [56, 10] },
   };
 }

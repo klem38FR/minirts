@@ -178,7 +178,7 @@ export function exec(team, c) {
       if (!reqMet(team, k)) return tell(team, `Nécessite : ${missing(team, k)}.`);
       if (!placeOk(k, c.tx, c.ty, team)) return tell(team, 'Emplacement impossible ici.');
       if (!afford(team, DEF[k].cost)) return tell(team, lackMsg(DEF[k].cost, team));
-      pay(team, DEF[k].cost);
+      pay(team, DEF[k].cost, 'b');
       const o = { t: 'build', b: mkPlan(k, team, c.tx, c.ty) };
       // Un paysan à la récolte part bâtir tout de suite ; ses autres ordres en cours sont respectés.
       if (sh && w.order.t === 'gather' && !w.oq.length) setOrder(w, o); else issue(w, o, sh);
@@ -189,14 +189,15 @@ export function exec(team, c) {
       if (!b) return false;
       const why = trainRefusal(team, b, k);
       if (why) return why === true ? false : tell(team, why);
-      pay(team, costOf(team, k));
+      pay(team, costOf(team, k), DEF[k] ? 'u' : 'r');
       b.queue.push(k);
       return true;
     }
     case 'unq': {
       const b = bs[0];
       if (!b || !b.queue.length) return false;
-      refund(team, costOf(team, b.queue.pop()));
+      const k = b.queue.pop();
+      refund(team, costOf(team, k), 1, DEF[k] ? 'u' : 'r');
       if (!b.queue.length) b.qp = 0;
       return true;
     }
@@ -204,7 +205,7 @@ export function exec(team, c) {
       const b = bs[0];
       if (!b || b.done) return false;
       if (b.plan) { dropPlan(b); bus.msg('Plan retiré (coût entièrement remboursé).', '', team); return true; }
-      refund(team, DEF[b.kind].cost, 0.75);
+      refund(team, DEF[b.kind].cost, 0.75, 'b');
       freeBuilders(b);
       b.dead = true;
       freeB(b);

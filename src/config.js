@@ -325,7 +325,7 @@ export const MILITIA_MAX = 5;
 /** Niveaux de la Forge : aspect des lanciers, archers et cavaliers, de l'équipement de départ au niveau 5. */
 export const TIERS = ['toile', 'cuir', 'fer', 'or', 'obsidienne', 'obsidienne à cimier'];
 /** Conversion par un moine : distances en pixels de simulation (une case de 32 px mesure 2 m), durées en secondes. */
-export const CONV = { near: 6 * 16, far: 12 * 16, time: 4, rest: 120, beat: 0.8 };
+export const CONV = { near: 6 * 16, far: 12 * 16, time: 4, rest: 120, beat: 0.5 };
 export const B_ARM = { tower: 80 };
 export const BARM = 60;
 export const DIFF = {

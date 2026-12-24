@@ -51,9 +51,26 @@ Une unité cachée derrière un bâtiment apparaît en silhouette, à la couleur
 
 ## Sons et musique
 
-Tout est synthétisé, sans fichier audio. Un son ne se joue que dans quatre cas : une sélection, un ordre au clic droit, l'alerte « Vous êtes attaqué », qui ne sonne qu'après 10 secondes sans dégâts reçus, et un souffle toutes les 0,8 s acquises pendant une conversion.
+Tout est synthétisé, sans fichier audio. Un son ne se joue que dans quatre cas : une sélection, un ordre au clic droit, l'alerte « Vous êtes attaqué », qui ne sonne qu'après 10 secondes sans dégâts reçus, et l'incantation du moine : une syllabe chantée toutes les 0,5 s pendant la conversion, plus forte que tous les autres sons, entendue par les deux joueurs où que soit leur caméra.
 
 La musique est une pièce originale en mode de ré (luth, harpe, flûte, vielle, bourdon). Pendant les combats, tambours, cordes et cors s'ajoutent et la cadence monte. Volumes séparés dans le menu pause.
+
+## Bilan de fin de partie
+
+![Bilan de fin de partie](docs/bilan.png)
+
+Six onglets comparent les deux camps, une couleur par camp :
+
+| Onglet | Contenu |
+|---|---|
+| Résumé | Face à face, ratio, APM, courbes d'armée et de richesse |
+| Économie | Or et bois récoltés et en réserve, dépenses par poste, inactivité des paysans |
+| Population | Civils et militaires dans le temps, formés, perdus et tués par type |
+| Combats | Tués par tranche de temps, pertes, dégâts, soins, tirs amis, conversions |
+| Bâtiments | Bâtiments debout, bâtis, perdus et détruits par type |
+| Chronologie | Premiers bâtiments et unités, recherches, destructions, conversions |
+
+« Courbes en tableaux » remplace chaque graphique par ses valeurs. Les civils sont les paysans, les moines et les dirigeables. Une conversion ne compte pas comme une mort. Les compteurs sont dans `src/sim/stats.js`, l'affichage dans `src/statsview.js`.
 
 ## Partie à deux
 

@@ -168,7 +168,7 @@ export function hostEvents(h) {
   return {
     msg: (t, cls) => h.event('m', t, cls || ''),
     fx: (t, x, y, e) => { if (h.sees(x, y)) h.event('f', t, Math.round(x), Math.round(y), e ? e.id : 0, e ? KINDS.indexOf(e.kind) : 0); },
-    cue: (name, x, y, k) => { if (h.sees(x, y)) h.event('c', name, Math.round(x), Math.round(y), k); },
+    cue: (name, x, y, k) => h.event('c', name, 0, 0, k), // entendu partout, sans dire où
     tree: (i) => h.event('t', i),
     alert: (x, y, big) => h.event('a', Math.round(x), Math.round(y), big ? 1 : 0),
     decal: (d) => { if (d.team === 1 || h.sees(d.x, d.y)) h.event('d', d.k, [Math.round(d.x), Math.round(d.y), d.id], KINDS.indexOf(d.kind), d.k === 'rubble' ? d.w : r1(d.dir), d.team); },

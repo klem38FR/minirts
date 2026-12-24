@@ -171,7 +171,7 @@ export function aiTrain(b, k) {
     const s = supply(1);
     if (s.used + DEF[k].sup > s.cap) return false;
   }
-  pay(1, c);
+  pay(1, c, DEF[k] ? 'u' : 'r');
   b.queue.push(k);
   return true;
 }
@@ -188,7 +188,7 @@ export function aiBuild(kind) {
       (b.carry ? 1 : 0) +
       (Math.hypot(a.x - spot[0] * TS, a.y - spot[1] * TS) - Math.hypot(b.x - spot[0] * TS, b.y - spot[1] * TS)) / 400,
   );
-  pay(1, d.cost);
+  pay(1, d.cost, 'b');
   setOrder(ws[0], { t: 'build', b: mkPlan(kind, 1, spot[0], spot[1]) });
   return true;
 }

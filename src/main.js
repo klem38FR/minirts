@@ -15,6 +15,7 @@ import { $, msg, refreshUI, setIcons, blankUI, resetUI, hideTip, segInit, coarse
 import { sfx, hear, AU, volumes, initAudio, probe, REPERTOIRE } from './audio.js';
 import { setMood, mood, renderMusic } from './music.js';
 import { apm } from './apm.js';
+import { showStats } from './statsview.js';
 import { multi, remote, sendCmd } from './multi.js';
 import { alpha, clientTick } from './net/sync.js';
 import { cleanName } from '../worker/room-core.js';
@@ -31,7 +32,7 @@ Object.assign(bus, {
   sfx, ui: refreshUI, act: () => apm.act(), send: sendCmd, end: endGame,
   msg: (t, cls, team = ME) => (team === ME ? msg(t, cls) : remote('msg', t, cls)),
   fx: (t, x, y, e) => { if (seesPx(x, y)) R.fx(t, x, y, e); remote('fx', t, x, y, e); },
-  cue: (n, x, y, k) => { if (seesPx(x, y)) hear(n, Math.hypot(x / 16 - cam.cx, y / 16 - cam.cz) / (cam.view + 12), k); remote('cue', n, x, y, k); },
+  cue: (n, x, y, k) => { hear(n, k); remote('cue', n, x, y, k); },
   tree: (i) => { R.treeCut(i); mmDirty = true; remote('tree', i); },
   built: (b) => R.built(b),
   decal: (d) => remote('decal', d),
@@ -184,18 +185,16 @@ function resume() { if (!G || !G.paused) return; if (G.mp) return multi.pause(fa
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
 function endGame(winner, why) {
   G.state = 'end';
-  const win = winner === ME, S = G.stats, f = multi.foeApm, a = 1 - ME;
+  const win = winner === ME, f = multi.foeApm, a = 1 - ME;
   multi.ended(winner); showPause(false); hideTip();
   $('#endT').textContent = win ? 'Victoire' : 'Défaite'; $('#endT').className = win ? 'win' : 'lose';
   $('#endL').textContent = why || (G.mp ? (win ? `Le dernier bâtiment de ${names[a]} est tombé.` : `${names[a]} a rasé votre dernier bâtiment.`) : win ? 'Le camp du Clan Écarlate est réduit en cendres. Vos terres sont en paix.' : 'Votre dernier bâtiment est tombé. Le Clan Écarlate règne sur ces terres.');
-  const rows = [['Durée', fmt(G.time)], ['Actions par minute (moyenne)', apm.avg, f[0]], ['Actions par minute (pointe)', apm.peak, f[1]], ['Unités formées', 'made'], ['Ennemis éliminés', 'kills'], ['Bâtiments détruits', 'razed'], ['Unités perdues', 'lost'], ['Or récolté', 'gold'], ['Bois récolté', 'wood']];
-  const t = $('#endS'); t.replaceChildren(); t.classList.toggle('duo', G.mp);
-  const cell = (v, c) => { const s = document.createElement('span'); s.textContent = v; if (c) s.className = c; t.append(s); };
-  if (G.mp) { cell(''); cell(names[ME], ME ? 'rd' : 'bl'); cell(names[a], ME ? 'bl' : 'rd'); }
-  for (const [l, v, w] of rows) { const k = typeof v === 'string' && S[0] && v in S[0]; cell(l); cell(k ? S[ME][v] : v); if (G.mp) cell(k ? S[a][v] : w ?? ''); }
+  const mineA = [apm.avg, apm.peak];
+  $('#endD').textContent = `Durée : ${fmt(G.time)}`;
+  showStats($('#endS'), { apm: ME ? [f, mineA] : [mineA, G.mp ? f : null] });
   $('#bAgain').textContent = G.mp && multi.on ? 'Retour au salon' : 'Rejouer';
   $('#bAgain').hidden = G.mp && !multi.on;
-  $('#ovEnd').hidden = false;
+  $('#ovEnd').hidden = false; $('#ovEnd').scrollTop = 0;
 }
 function setPseudo(v) {
   pseudo = cleanName(v); store.set('tdb-pseudo', pseudo);

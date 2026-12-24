@@ -79,8 +79,14 @@ const quill = (t, v = 1) => { for (let i = 0; i < 6; i++) N(t + i * 0.055, 0.03,
 const wood = (t, v = 1) => { P(t, 0.08, R(230, 290), 160, 0.24 * v); N(t, 0.03, 950, 4, 0.24 * v); };
 const breath = (t, v = 1, inn = false) => N(t, 0.24, inn ? 1500 : 950, 1.1, 0.10 * v, { a: 0.08, f2: inn ? 2300 : 600 });
 const chant = (t, notes, d, v = 0.12) => notes.forEach((f, i) => { V(t + i * d * 0.8, d, f, f, i % 2 ? 'o' : 'a', 'o', v, 0.05); V(t + i * d * 0.8, d, f * 1.5, f * 1.5, 'u', 'o', v * 0.45, 0.05); });
-/** Souffle : le vent se lève un peu plus haut à chaque palier. */
-const whoosh = (t, v = 1, k = 1) => { const f = 260 + k * 110; N(t, 0.30, f, 1.1, 0.55 * v, { a: 0.16, f2: f * 5 }); N(t + 0.10, 0.34, f * 3, 0.8, 0.22 * v, { a: 0.10, f2: f * 1.2 }); P(t, 0.36, 90 + k * 14, 200 + k * 30, 0.10 * v, { a: 0.12 }); };
+/** Incantation du moine : « wo », « lo » alternés, à deux voix graves portées par un souffle. Monte d'un degré à chaque syllabe. */
+const CHANT = [110, 123.5, 130.8, 146.8, 130.8, 146.8, 164.8, 196];
+const incant = (t, k = 1) => {
+  const f = CHANT[(k - 1) % 8], wo = k % 2 === 1, d = k === 8 ? 0.8 : 0.46, a = wo ? 'u' : 'e', p = wo ? f * 0.92 : f * 1.05;
+  V(t, d, p, f, a, 'o', 0.95, 0.06); V(t + 0.012, d, p * 1.5, f * 1.5, a, 'o', 0.55, 0.05); V(t + 0.02, d, p * 0.5, f * 0.5, a, 'o', 0.6, 0.04);
+  N(t, d * 0.7, 380 + k * 60, 0.9, 0.55, { a: 0.12, f2: 1500 + k * 180 }); P(t, 0.16, 120, 52, 0.7);
+  if (k === 8) bell(t, 392, 2.2, 2);
+};
 const VP = { militia: 122, airship: 135, monk: 104, worker: 128, soldier: 102, archer: 150, knight: 88, catapult: 112 };
 const say = (t, k, a, b, d, bend_ = 1, v = 0.2) => V(t, d, (VP[k] || 115), (VP[k] || 115) * bend_, a, b, v);
 
@@ -124,7 +130,7 @@ const ORD = {
 };
 /** Alerte : sonnée de cor, trois notes montantes. */
 const ALERT = () => { horn(0, 220, 0.2, 1.5); horn(0.24, 220, 0.2, 1.5); horn(0.48, 294, 0.42, 1.5); };
-export const REPERTOIRE = { SEL, ORD, UI: { alert: ALERT, conv1: () => whoosh(0, 1, 1), conv5: () => whoosh(0, 1, 5) } };
+export const REPERTOIRE = { SEL, ORD, UI: { alert: ALERT, conv1: () => incant(0, 1), conv2: () => incant(0, 2), conv8: () => incant(0, 8) } };
 
 // ---- lecture ----
 function play(f, arg, node, gap, id) {
@@ -136,10 +142,12 @@ function play(f, arg, node, gap, id) {
   O = node || busFx; T = now + 0.004;
   try { f(arg); } catch { /* un son raté ne doit jamais arrêter le jeu */ }
 }
-/** Son situé dans le monde : d, distance à la vue (0 au centre, 1 au bord). Seule la conversion en émet. */
-export function hear(name, d, k) {
-  const v = 1 / (1 + (d * 1.5) ** 2);
-  if (name === 'conv' && v > 0.05) play((g) => whoosh(0, g, k), v, null, 0.05, 'conv');
+/** Conversion en cours : entendue par les deux joueurs, où qu'ils regardent. La musique s'efface un instant. */
+export function hear(name, k) {
+  if (name !== 'conv') return;
+  play(() => incant(0, k), null, busFx, 0.05, 'conv');
+  const m = musicBus();
+  if (m && AU.on && AU.fx) { const t = c.currentTime; m.gain.cancelScheduledValues(t); m.gain.setTargetAtTime(AU.mus * 0.3, t, 0.06); m.gain.setTargetAtTime(AU.mus, t + 0.75, 0.4); }
 }
 export function sfx(name, kind) {
   if (name === 'alert') play(ALERT, null, null, 0.5, 'alert');

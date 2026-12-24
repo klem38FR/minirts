@@ -4,6 +4,7 @@ import { createGame, step } from '../src/sim/world.js';
 import { G, bus, terrain, wood, bmap, deck, tIdx } from '../src/sim/state.js';
 import * as core from '../src/sim/core.js';
 import { findPath, resetPathBudget, passable, goalRect } from '../src/sim/path.js';
+import { byType, sample, newHist, packStats } from '../src/sim/stats.js';
 import { MW, MH, NT, TREE, GRASS, WATER, TS, DEF, UPG } from '../src/config.js';
 import { smart, exec, placeOk, queueAt, cancelBuilding } from '../src/sim/commands.js';
 
@@ -188,10 +189,10 @@ test('église et académie demandent un dépôt et une forge ; le pont un dépô
   core.mkBuilding('depot', 0, 20, 52, true); assert.equal(core.missing(0, 'church'), 'Forge'); assert.ok(core.reqMet(0, 'bridge')); core.mkBuilding('forge', 0, 23, 52, true); assert.ok(core.reqMet(0, 'church') && core.reqMet(0, 'academy'));
   assert.equal(core.missing(0, 'airship'), 'Académie');
 });
-test('la conversion souffle toutes les 0,8 s acquises, cinq fois en tout', () => {
+test('la conversion scande toutes les 0,5 s acquises, huit fois en tout', () => {
   field(); G.upg[0].upConv = 1; const m = core.mkUnit('monk', 0, 1000, 1000), e = core.mkUnit('worker', 1, 1060, 1000), keep = bus.cue, l = []; core.setOrder(e, { t: 'hold' }); bus.cue = (n, x, y, k) => l.push([k, +(m.order.p || 4).toFixed(2)]);
   exec(0, { k: 'convert', u: [m.id], x: e.x, y: e.y, e: e.id }); run(5); bus.cue = keep;
-  assert.deepEqual(l.map((q) => q[0]), [1, 2, 3, 4, 5]); l.forEach(([k, p]) => assert.ok(Math.abs(p - k * 0.8) < 0.05)); assert.equal(e.team, 0);
+  assert.deepEqual(l.map((q) => q[0]), [1, 2, 3, 4, 5, 6, 7, 8]); l.forEach(([k, p]) => assert.ok(Math.abs(p - k * 0.5) < 0.05)); assert.equal(e.team, 0);
 });
 test('la catapulte tire sur un point du sol : dégâts dégressifs sur tous, nuls à une case', () => {
   field(); const c = core.mkUnit('catapult', 0, 800, 1000), at = [1000, 1000], u = [[0, 1], [16, 0], [-16, 1], [0, 0, 33]].map(([dx, team, dy = 0]) => { const e = core.mkUnit('knight', team, at[0] + dx, at[1] + dy); e.hp = e.maxhp = 1e4; return e; });
@@ -224,4 +225,17 @@ test('une tour lève 5 miliciens au plus, qui s’en vont après 30 secondes', (
   for (let i = 0; i < 5; i++) assert.ok(exec(0, { k: 'train', b: [t.id], what: 'militia' })); assert.equal(exec(0, { k: 'train', b: [t.id], what: 'militia' }), false); assert.equal(G.res[0][0], 925);
   run(16); assert.equal(own('militia').length, 5); assert.equal(core.supply(0).used, 4); assert.equal(exec(0, { k: 'train', b: [t.id], what: 'militia' }), false);
   const first = own('militia')[0]; run(18); assert.ok(first.dead); assert.ok(exec(0, { k: 'train', b: [t.id], what: 'militia' })); run(14); assert.equal(own('militia').length, 1); assert.equal(G.stats[0].lost, lost);
+});
+
+test('les statistiques suivent récoltes, pertes civiles et militaires, constructions, conversions et dépenses', () => {
+  field(); G.res[0] = [1000, 1000]; const [S, F] = G.stats, w = own('worker')[0];
+  exec(0, { k: 'build', u: [w.id], kind: 'farm', tx: 12, ty: 56 }); assert.deepEqual(S.sp.b, [70, 40]); run(30); assert.equal(S.built, 1); assert.equal(S.bt.farm, 1);
+  const h = own('hall')[0]; exec(0, { k: 'train', b: [h.id], what: 'worker' }); exec(0, { k: 'train', b: [h.id], what: 'worker' }); exec(0, { k: 'unq', b: [h.id] }); assert.deepEqual(S.sp.u, [50, 0]); run(10); assert.equal(S.made, 1); assert.equal(S.mk.worker, 1);
+  const a = core.mkUnit('knight', 0, 900, 900), v = core.mkUnit('worker', 1, 900, 900), z = core.mkUnit('soldier', 1, 900, 900), al = core.mkUnit('soldier', 0, 900, 900);
+  core.hurt(v, 1e4, a); core.hurt(z, 10, a); core.hurt(z, 1e4, a); core.hurt(al, 1e4, a);
+  assert.equal(S.kills, 2); assert.equal(byType(S.kl, true), 1); assert.equal(byType(S.kl, false), 1); assert.equal(byType(F.ls, true), 1); assert.equal(S.own, 1); assert.equal(S.lost, 1); assert.ok(Math.abs(S.dmg - 120) < 1e-6, `dégâts réels ${S.dmg}`); assert.equal(F.hit, S.dmg);
+  const e = core.mkUnit('archer', 1, 1050, 1000), m = core.mkUnit('monk', 0, 1000, 1000); G.upg[0].upConv = 1; core.setOrder(e, { t: 'hold' }); exec(0, { k: 'convert', u: [m.id], x: 1, y: 1, e: e.id }); run(5); assert.equal(S.conv, 1); assert.equal(F.taken, 1); assert.equal(F.lost, 2, 'une conversion n’est pas un mort');
+  const b = core.mkBuilding('farm', 1, 40, 30, true); core.kill(b); assert.equal(S.razed, 1); assert.equal(F.bl.farm, 1);
+  assert.deepEqual([...new Set(G.hist.ev.map((q) => q[2]))].sort(), ['b', 'c', 'd', 'f']);
+  G.hist = newHist(); for (let i = 0; i < 1500; i++) { G.time += 5; sample(); } assert.ok(G.hist.t.length <= 240 && G.hist.t.length > 80); assert.ok(G.hist.s[0].gold.length === G.hist.t.length); assert.ok(JSON.stringify(packStats()).length < 60000);
 });

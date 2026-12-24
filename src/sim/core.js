@@ -1,6 +1,7 @@
 // Règles du jeu : ordres, combat, construction, séparation, visibilité.
 import { TS, MW, MH, NT, GRASS, TREE, WATER, DEF, UPG, BARM, B_ARM, BASE_SUPPLY, CONV } from '../config.js';
 import { G, bus, terrain, wood, bmap, stump, deck, VIS, EXPL, ME, clamp, tIdx, tileOf } from './state.js';
+import { inc, mark, spend } from './stats.js';
 import {
   passable,
   findPath,
@@ -189,7 +190,7 @@ export function dropPlan(b, back = 1) {
   b.dead = true;
   G.plans = G.plans.filter((p) => p !== b);
   G.byId.delete(b.id);
-  if (back) refund(b.team, DEF[b.kind].cost, back);
+  if (back) refund(b.team, DEF[b.kind].cost, back, 'b');
   freeBuilders(b);
 }
 /** Premier coup de marteau : le plan devient un chantier réel. */
@@ -276,11 +277,14 @@ export const reqMet = (team, k) => !missing(team, k);
 export function afford(team, c) {
   return G.res[team][0] >= c[0] && G.res[team][1] >= c[1];
 }
-export function pay(team, c) {
+/** cat : poste de dépense pour les statistiques (u unités, b bâtiments, r recherches, m réparations). */
+export function pay(team, c, cat) {
+  spend(team, cat, c);
   G.res[team][0] -= c[0];
   G.res[team][1] -= c[1];
 }
-export function refund(team, c, f = 1) {
+export function refund(team, c, f = 1, cat) {
+  spend(team, cat, c, -f);
   G.res[team][0] += Math.round(c[0] * f);
   G.res[team][1] += Math.round(c[1] * f);
 }
@@ -612,8 +616,11 @@ function shell(u, o, dt, d) {
 }
 /** Le milicien a fait son temps. */
 function expire(u) {
+  const S = G.stats[u.team];
   kill(u);
-  G.stats[u.team].lost--;
+  S.lost--;
+  S.ls[u.kind]--;
+  S.gone++;
 }
 /** Miliciens d'une tour, vivants ou en préparation. */
 export const militiaOf = (b) => b.queue.filter((q) => q === 'militia').length + G.ents.filter((e) => e.src === b.id && !e.dead && e.team === b.team).length;
@@ -816,7 +823,8 @@ export function build(u, o, dt, d) {
       setOrder(u, { t: 'idle' });
       return;
     }
-    pay(u.team, c);
+    pay(u.team, c, 'm');
+    G.stats[u.team].mend += Math.min(b.maxhp - b.hp, b.maxhp * k);
     b.hp = Math.min(b.maxhp, b.hp + b.maxhp * k);
     return;
   }
@@ -845,6 +853,10 @@ export function build(u, o, dt, d) {
 const ashore = (b) => { for (let y = b.ty - 1; y <= b.ty + 1; y++) for (let x = b.tx - 1; x <= b.tx + 1; x++) if (passable(x, y)) return true; return false; };
 export function onBuilt(b) {
   if (b.kind === 'bridge') openDeck(b);
+  const S = G.stats[b.team];
+  if (!S.bt[b.kind]) mark(b.team, 'b', b.kind);
+  inc(S.bt, b.kind);
+  if (b.kind !== 'bridge') S.built++;
   tell(b.team, `${DEF[b.kind].name} : construction terminée.`, 'good');
 }
 export function pushOut(b) {
@@ -901,6 +913,7 @@ export function updBuilding(b, dt) {
       b.queue.shift();
       if (UPG[k]) {
         G.upg[b.team][k] = lvl(b.team, k) + 1;
+        mark(b.team, 'r', k, G.upg[b.team][k]);
         if (k === 'upHp' || k === 'upArch') for (const e of [...G.ents, ...G.plans]) if (!e.dead && e.team === b.team) refit(e);
         tell(b.team, `${UPG[k].name}${UPG[k].max > 1 ? ` niveau ${G.upg[b.team][k]}` : ''} : recherche terminée.`, 'good');
       } else spawnFrom(b, k);
@@ -952,6 +965,8 @@ export function spawnFrom(b, k) {
     u.src = b.id;
   }
   G.stats[b.team].made++;
+  if (!G.stats[b.team].mk[k] && k !== 'worker') mark(b.team, 'u', k);
+  inc(G.stats[b.team].mk, k);
   if (b.rally) {
     const R = b.rally;
     if (k === 'worker' && R.mine && !R.mine.dead) setOrder(u, { t: 'gather', mine: R.mine, ph: 'go' });
@@ -1018,6 +1033,14 @@ export function updProj(dt) {
 export function hurt(t, amount, att) {
   if (t.dead || t.kind === 'mine') return;
   const dmg = (amount * (0.85 + Math.random() * 0.15) * 100) / (100 + armOf(t));
+  const real = Math.min(dmg, Math.max(0, t.hp)), foe = att && att.team === 1 - t.team;
+  if (foe) {
+    const S = G.stats[att.team];
+    if (!S.dmg && !G.stats[t.team].dmg) mark(att.team, 'f', t.kind);
+    S.dmg += real;
+    if (t.isB) S.dmgB += real;
+    G.stats[t.team].hit += real;
+  }
   t.hp -= dmg;
   t.flash = 0.12;
   if (!att || att.team !== t.team) alertAt(t);
@@ -1054,6 +1077,8 @@ export function kill(e, att) {
     if (e.kind === 'bridge') {
       deck[tIdx(e.tx, e.ty)] = 0;
       bus.fx('splash', e.x, e.y, e);
+      inc(G.stats[e.team].bl, 'bridge');
+      inc(G.stats[1 - e.team].rz, 'bridge');
       for (const u of G.ents) if (!u.dead && !u.isB && !u.inside && !isAir(u) && tileOf(u.x) === e.tx && tileOf(u.y) === e.ty) kill(u, att);
       return;
     }
@@ -1067,9 +1092,21 @@ export function kill(e, att) {
   }
   if (e.team === 2) return;
   if (!e.isB) {
-    G.stats[e.team].lost++;
-    if (att && att.team === 1 - e.team) G.stats[1 - e.team].kills++;
-  } else G.stats[1 - e.team].razed++;
+    const S = G.stats[e.team], F = G.stats[1 - e.team];
+    S.lost++;
+    inc(S.ls, e.kind);
+    if (att && att.team === 1 - e.team) {
+      F.kills++;
+      inc(F.kl, e.kind);
+    } else if (att) S.own++;
+  } else {
+    const S = G.stats[e.team], F = G.stats[1 - e.team];
+    F.razed++;
+    inc(F.rz, e.kind);
+    S.bLost++;
+    inc(S.bl, e.kind);
+    mark(1 - e.team, 'd', e.kind);
+  }
 }
 function decal(d) {
   G.decals.push(d);
@@ -1124,6 +1161,7 @@ function closeIn(u, t, r, dt, d) {
 function mend(u, t, dt, d) {
   u.working = true;
   u.dir = Math.atan2(t.y - u.y, t.x - u.x);
+  G.stats[u.team].heal += Math.min(t.maxhp - t.hp, d.heal * dt);
   t.hp = Math.min(t.maxhp, t.hp + d.heal * dt);
   if (u.cd <= 0) {
     u.cd = 0.45;
@@ -1185,7 +1223,7 @@ function convert(u, o, dt, d) {
     const beat = Math.floor(o.p / CONV.beat + 1e-6);
     o.p += dt;
     const now = Math.floor(o.p / CONV.beat + 1e-6);
-    if (now > beat) bus.cue('conv', t.x, t.y, now); // un souffle toutes les 0,8 s acquises
+    if (now > beat) bus.cue('conv', t.x, t.y, now); // une syllabe toutes les 0,5 s acquises
     if (u.cd <= 0) {
       u.cd = 0.3;
       bus.fx('conv', t.x, t.y, t);
@@ -1201,7 +1239,9 @@ function convert(u, o, dt, d) {
 function defect(t, team) {
   tell(t.team, `${DEF[t.kind].name} converti par l’ennemi !`, 'bad');
   tell(team, `${DEF[t.kind].name} ennemi converti.`, 'good');
-  G.stats[t.team].lost++;
+  G.stats[t.team].taken++;
+  G.stats[team].conv++;
+  mark(team, 'c', t.kind);
   clearQ(t);
   setOrder(t, { t: 'idle' });
   t.team = team;

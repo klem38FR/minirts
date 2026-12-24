@@ -8,6 +8,7 @@ import { cleanName } from '../worker/room-core.js';
 import { CODE } from '../worker/code.js';
 import { $, msg, names, esc } from './ui.js';
 import { apm } from './apm.js';
+import { packStats } from './sim/stats.js';
 
 let link = null, sync = null, ev = null, seed = 0, ready = false, ticks = 0, apmT = 0, foeApm = [0, 0], app = null, waitT = null, dropped = false;
 const ses = { get() { try { return JSON.parse(sessionStorage.getItem('tdb-salon') || 'null'); } catch { return null; } }, set(v) { try { v ? sessionStorage.setItem('tdb-salon', JSON.stringify(v)) : sessionStorage.removeItem('tdb-salon'); } catch { /* indisponible */ } } };
@@ -38,10 +39,12 @@ export const multi = {
     if (this.host) { setPause(on, app.pseudo()); link.send({ k: 'p', on, by: app.pseudo() }); } else link.send({ k: 'p', on });
   },
   rename(n) { if (link) { link.rename(n); drawLobby(); if (G) names[ME] = n; } },
-  ended(w) { if (link && sync) { link.send({ k: 'end', w, st: G.stats, T: G.time, apm: [[apm.avg, apm.peak], foeApm] }); sync = null; } },
+  ended(w) { if (link && sync) { link.send(finale(w)); sync = null; } },
   lobby() { ready = false; if (this.host) link.send({ k: 'lobby' }); else link.send({ k: 'ready', v: false }); showLobby(); },
-  quit() { leave(); },
+  // L'hôte qui abandonne laisse à l'invité la victoire et le bilan : la partie n'existe que chez lui.
+  quit() { if (sync && playing() && link?.other) link.send({ ...finale(1), quit: 1 }); leave(); },
 };
+const finale = (w) => ({ k: 'end', w, ...packStats(), T: G.time, apm: [[apm.avg, apm.peak], foeApm] });
 function offline(t) { $('#mpOff').hidden = false; $('#mpOff').textContent = t; }
 const on = {
   welcome(back) {
@@ -92,7 +95,7 @@ function fromHost(d) {
     app.enter(!!keep);
     if (d.p) setPause(true, d.p.by);
   } else if (d.k === 'p') { if (playing()) setPause(!!d.on, cleanName(d.by)); }
-  else if (d.k === 'end') { if (playing()) { G.stats = d.st; G.time = +d.T || G.time; foeApm = d.apm?.[0] || [0, 0]; app.end(d.w ? 1 : 0); } }
+  else if (d.k === 'end') { if (playing()) { if (d.st) G.stats = d.st; if (d.hist) G.hist = d.hist; G.time = +d.T || G.time; foeApm = d.apm?.[0] || [0, 0]; app.end(d.w ? 1 : 0, d.quit ? `${names[0] || 'L’hôte'} a abandonné la partie.` : undefined); } }
   else if (d.k === 'lobby') { ready = false; if (playing()) { app.menu(); lobbyNote('L’hôte a interrompu la partie.'); } if (!G || G.state !== 'end') showLobby(); }
 }
 function start() {
