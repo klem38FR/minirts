@@ -2,7 +2,7 @@
 const STORE = 'tdb-touches';
 // ctx : panneaux où l'action est active, '*' = partout. mod : touche à maintenir. alt : seconde touche d'une même action.
 const A = (id, label, group, ctx, def, x) => ({ id, label, group, ctx, def, ...x });
-const ALL = ['*'], BLD = ['hall', 'barracks', 'workshop', 'forge', 'depot', 'church', 'academy', 'chantier'];
+const ALL = ['*'], BLD = ['hall', 'barracks', 'workshop', 'forge', 'depot', 'church', 'academy', 'tower', 'chantier'];
 // Disposition AZERTY : ZQSD déplace la vue, les touches juste à droite (E R T / F G H / C V B) pilotent les bâtiments.
 export const ACTIONS = [
   A('cam.up', 'Avancer', 'Déplacement de la vue', ALL, 'Z'),
@@ -20,7 +20,7 @@ export const ACTIONS = [
   A('cam.in', 'Zoom avant', 'Caméra', ALL, 'PageUp'),
   A('cam.out', 'Zoom arrière', 'Caméra', ALL, 'PageDown'),
   A('cam.eye', 'Vue à hauteur de tête', 'Caméra', ALL, 'W'),
-  A('cam.follow', 'Suivre l’unité choisie', 'Caméra', ALL, 'J'),
+  A('cam.follow', 'Suivre l’unité choisie', 'Caméra', ALL, 'P'),
   A('cam.reset', 'Vue d’origine', 'Caméra', ALL, 'Home'),
   A('sel.army', 'Toute l’armée', 'Sélection', ALL, 'Tab'),
   A('sel.idle', 'Paysan inactif suivant', 'Sélection', ALL, '.'),
@@ -37,6 +37,8 @@ export const ACTIONS = [
   A('u.stop', 'Stop', 'Unités', ['unit'], 'X'),
   A('u.attack', 'Attaquer', 'Unités', ['unit'], 'A'),
   A('u.hold', 'Tenir la position', 'Unités', ['unit'], 'H'),
+  A('u.repair', 'Réparer', 'Unités', ['unit'], 'V'),
+  A('u.ground', 'Tirer au sol (catapulte)', 'Unités', ['unit'], 'F'),
   A('u.heal', 'Soigner', 'Unités', ['unit'], 'G'),
   A('u.convert', 'Convertir', 'Unités', ['unit'], 'C'),
   A('u.gather', 'Récolter', 'Unités', ['unit'], 'R'),
@@ -45,18 +47,21 @@ export const ACTIONS = [
   A('c.hall', 'Hôtel de ville', 'Construire', ['build'], 'E'),
   A('c.farm', 'Ferme', 'Construire', ['build'], 'R'),
   A('c.barracks', 'Caserne', 'Construire', ['build'], 'T'),
+  A('c.bridge', 'Pont', 'Construire', ['build'], 'Y'),
   A('c.depot', 'Dépôt', 'Construire', ['build'], 'F'),
   A('c.tower', 'Tour de garde', 'Construire', ['build'], 'G'),
   A('c.forge', 'Forge', 'Construire', ['build'], 'H'),
   A('c.workshop', 'Atelier', 'Construire', ['build'], 'C'),
   A('c.church', 'Église', 'Construire', ['build'], 'V'),
   A('c.academy', 'Académie', 'Construire', ['build'], 'B'),
-  A('c.back', 'Retour', 'Construire', ['build'], 'Y'),
+  A('c.back', 'Retour', 'Construire', ['build'], 'J'),
   A('b.worker', 'Former un paysan', 'Bâtiments', ['hall'], 'E'),
   A('b.soldier', 'Former un lancier', 'Bâtiments', ['barracks'], 'E'),
   A('b.archer', 'Former un archer', 'Bâtiments', ['barracks'], 'R'),
   A('b.knight', 'Former un cavalier', 'Bâtiments', ['barracks'], 'T'),
   A('b.catapult', 'Construire une catapulte', 'Bâtiments', ['workshop'], 'E'),
+  A('b.airship', 'Construire un dirigeable', 'Bâtiments', ['workshop'], 'R'),
+  A('b.militia', 'Lever un milicien', 'Bâtiments', ['tower'], 'E'),
   A('b.upAtk', 'Armes', 'Bâtiments', ['forge'], 'E'),
   A('b.upArm', 'Boucliers et armures', 'Bâtiments', ['forge'], 'R'),
   A('b.upPick', 'Pioches', 'Bâtiments', ['depot'], 'E'),
@@ -66,7 +71,7 @@ export const ACTIONS = [
   A('b.upHp', 'Vigueur', 'Bâtiments', ['academy'], 'E'),
   A('b.upFire', 'Traits enflammés', 'Bâtiments', ['academy'], 'R'),
   A('b.upArch', 'Architecture', 'Bâtiments', ['academy'], 'T'),
-  A('b.rally', 'Point de ralliement', 'Bâtiments', ['hall', 'barracks', 'workshop', 'church'], 'F'),
+  A('b.rally', 'Point de ralliement', 'Bâtiments', ['hall', 'barracks', 'workshop', 'church', 'tower'], 'F'),
   A('b.cancel', 'Annuler, retirer de la file', 'Bâtiments', BLD, 'G'),
 ];
 const BY = new Map(ACTIONS.map((a) => [a.id, a]));
@@ -125,6 +130,11 @@ export function loadKeys() {
     for (const a of ACTIONS) if (saved(a)) keys.map[a.id] = s.map[a.id];
     // « Retour » laisse V à l'église, sauf si le joueur l'avait déplacé lui-même.
     if (!saved(BY.get('c.church')) && keys.map['c.back'] === 'V') keys.map['c.back'] = 'Y';
+    // Puis Y au pont : « Retour » passe sur J, que « Suivre l'unité » quitte pour P.
+    if (!saved(BY.get('c.bridge')) && keys.map['c.back'] === 'Y') {
+      if (keys.map['cam.follow'] === 'J' && !conflicts('cam.follow', 'P').length) keys.map['cam.follow'] = 'P';
+      if (!conflicts('c.back', 'J').length) keys.map['c.back'] = 'J';
+    }
     // Une action ajoutée depuis l'enregistrement ne prend pas une touche déjà choisie par le joueur.
     for (const a of ACTIONS) if (!saved(a) && conflicts(a.id, keys.map[a.id]).some(saved)) keys.map[a.id] = '';
   } catch { /* réglages illisibles : profil par défaut */ }

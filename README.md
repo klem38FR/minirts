@@ -20,10 +20,11 @@ Clavier AZERTY par défaut. **Tout se change** dans « Raccourcis clavier » (me
 | Pivoter et incliner, à toute hauteur | Clic molette + glisser, I / O et K / L, boutons de la mini-carte, deux doigts |
 | Zoomer, de l'isométrie à la hauteur de tête | Molette, Pg préc. / Pg suiv. |
 | Hauteur de tête, derrière l'unité choisie | W |
-| Construire et former | Touches à droite de ZQSD : E R T Y, F G H, C V B |
-| Unités | M déplacer, A attaquer, X stop, H tenir, R récolter, B bâtir, T rapporter, G soigner, C convertir |
+| Construire et former | Touches à droite de ZQSD : E R T Y, F G H J, C V B |
+| Unités | M déplacer, A attaquer, X stop, H tenir, R récolter, B bâtir, T rapporter, G soigner, C convertir, V réparer, F tir au sol |
 | Un paysan par bâtiment | Plusieurs paysans choisis, puis Maj + clic pour chaque bâtiment |
-| Reprendre un plan ou un chantier | Clic droit dessus avec n'importe quel paysan |
+| Reprendre un plan ou un chantier, réparer | Clic droit dessus avec n'importe quel paysan |
+| Tracer un pont | Choisir Pont, puis cliquer ou glisser sur l'eau depuis la rive |
 | Armée, paysan inactif, hôtel de ville | Tab, point, N |
 | Groupes | Ctrl + 1 à 9 pour créer, 1 à 9 pour rappeler |
 | Pause | F10 |
@@ -35,16 +36,22 @@ Une unité cachée derrière un bâtiment apparaît en silhouette, à la couleur
 ## Bâtiments et recherches
 
 - **Plans.** Un bâtiment posé est d'abord un plan : payé, sans collision et invisible pour l'adversaire. Il devient un chantier au premier coup de marteau. Retirer un plan rembourse tout, annuler un chantier rembourse 75 %.
-- **Forge.** Armes et Boucliers et armures, 5 niveaux chacun (+2 par niveau). L'aspect des lanciers, archers et cavaliers suit : toile au départ, puis cuir, fer, or, obsidienne, obsidienne à cimier. Les armes et les armures changent séparément.
-- **Église.** Forme les moines (150 or, 2 de population). Au repos ou en marche d'attaque, ils soignent les alliés blessés (4 PV/s). La recherche Conversion (1000 or) leur permet de convertir une unité : 4 s cumulées à moins de 6 m, jauge en attente entre 6 et 12 m, perdue au-delà, puis 2 min de repos. Une case mesure 2 m.
-- **Académie.** Trois recherches uniques : Vigueur (+10 % de vie des unités, 350 or et 200 bois), Traits enflammés (+20 % d'attaque des archers, tours et catapultes, 400 et 300), Architecture (+20 % de vie des bâtiments, 300 et 400).
+- **Forge.** Armes et Boucliers et armures, 5 niveaux chacun (+1 par niveau). L'aspect des lanciers, archers et cavaliers suit : toile au départ, puis cuir, fer, or, obsidienne, obsidienne à cimier. Les armes et les armures changent séparément.
+- **Réparation.** Un paysan répare au rythme d'une construction. Une réparation complète coûte la moitié du prix, au prorata des dégâts.
+- **Tour.** Lève des miliciens (15 or, sans coût en population), 5 au plus à la fois par tour. Ils rentrent chez eux au bout de 30 s.
+- **Pont.** Travées d'une case, 20 bois chacune, sur l'eau seulement. Demande un dépôt. Tout le monde peut y passer. Une travée détruite noie ceux qu'elle porte.
+- **Atelier.** La catapulte blesse tout ce qui se trouve à moins d'une case de l'impact, amis compris : 100 % au centre, 0 % à une case. Elle peut pilonner un point du sol. Le dirigeable (académie requise) explore en survolant tout, sans arme ; seuls archers, tours et catapultes l'atteignent.
+- **Survie.** Un camp perd quand il n'a plus de bâtiment. Les ponts et les dirigeables ne comptent pas.
+- **Église** (dépôt et forge requis). Forme les moines (150 or, 2 de population). Au repos ou en marche d'attaque, ils soignent les alliés blessés (4 PV/s). La recherche Conversion (1000 or) leur permet de convertir une unité : 4 s cumulées à moins de 6 m, jauge en attente entre 6 et 12 m, perdue au-delà, puis 2 min de repos. Une case mesure 2 m.
+- **Académie** (dépôt et forge requis). Trois recherches uniques : Vigueur (+20 % de vie des unités, 350 or et 200 bois), Traits enflammés (+20 % d'attaque des archers, tours et catapultes, 400 et 300), Architecture (+20 % de vie des bâtiments, 300 et 400).
 
 ![Église, académie et plan en attente](docs/eglise-academie.jpg)
+![Pont, miliciens, dirigeable](docs/pont-dirigeable.jpg)
 ![Niveaux d'équipement](docs/equipements.jpg)
 
 ## Sons et musique
 
-Tout est synthétisé, sans fichier audio. Un son ne se joue que dans trois cas : une sélection, un ordre au clic droit, et l'alerte « Vous êtes attaqué », qui ne sonne qu'après 10 secondes sans dégâts reçus.
+Tout est synthétisé, sans fichier audio. Un son ne se joue que dans quatre cas : une sélection, un ordre au clic droit, l'alerte « Vous êtes attaqué », qui ne sonne qu'après 10 secondes sans dégâts reçus, et un souffle toutes les 0,8 s acquises pendant une conversion.
 
 La musique est une pièce originale en mode de ré (luth, harpe, flûte, vielle, bourdon). Pendant les combats, tambours, cordes et cors s'ajoutent et la cadence monte. Volumes séparés dans le menu pause.
 

@@ -2,7 +2,7 @@
 // Unités monde : 1 case = 2 m, soit 16 px de simulation par mètre.
 import { MW, MH } from '../config.js';
 import { M4, norm, cross } from './gl.js';
-import { groundH } from './terrain.js';
+import { groundH, walkH } from './terrain.js';
 
 const ISO = Math.atan(1 / Math.SQRT2); // 35,26° : inclinaison isométrique exacte
 const S0 = 62, S1 = 2.7; // hauteur de terrain visible, en mètres
@@ -62,7 +62,7 @@ export function updateCam(dt, W, H) {
   const asp = W / H, s = S * (asp < 1 ? lerp(1 / Math.sqrt(asp), 1, g) : 1);
   let d = s / 2 / Math.tan(fov / 2);
   const f = [Math.cos(cam.cYaw) * Math.cos(pitch), -Math.sin(pitch), Math.sin(cam.cYaw) * Math.cos(pitch)];
-  const T = [cam.cx, groundH(cam.cx, cam.cz) + fy, cam.cz];
+  const T = [cam.cx, walkH(cam.cx, cam.cz) + fy, cam.cz];
   // Au sol, la caméra reste devant les murs.
   if (g > 0.35 && cam.blocked) {
     let q = 0.3;

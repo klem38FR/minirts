@@ -1,6 +1,6 @@
 // Règles du jeu : ordres, combat, construction, séparation, visibilité.
-import { TS, MW, MH, NT, GRASS, TREE, DEF, UPG, BARM, B_ARM, BASE_SUPPLY, CONV } from '../config.js';
-import { G, bus, terrain, wood, bmap, stump, VIS, EXPL, ME, clamp, tIdx, tileOf } from './state.js';
+import { TS, MW, MH, NT, GRASS, TREE, WATER, DEF, UPG, BARM, B_ARM, BASE_SUPPLY, CONV } from '../config.js';
+import { G, bus, terrain, wood, bmap, stump, deck, VIS, EXPL, ME, clamp, tIdx, tileOf } from './state.js';
 import {
   passable,
   findPath,
@@ -64,7 +64,7 @@ export function costOf(team, k) {
   return DEF[k] ? DEF[k].cost : upCost(team, k);
 }
 export function armOf(t) {
-  return t.isB ? B_ARM[t.kind] || BARM : DEF[t.kind].arm + 2 * lvl(t.team, 'upArm');
+  return t.isB ? B_ARM[t.kind] || BARM : DEF[t.kind].arm + lvl(t.team, 'upArm');
 }
 export function carryAmt(u, type) {
   const b = 10 * 1.1 ** lvl(u.team, type === 'g' ? 'upPick' : 'upAxe');
@@ -73,7 +73,7 @@ export function carryAmt(u, type) {
 /** Vie maximale d'un type pour un camp, recherches de l'Académie comprises. */
 export function maxHp(kind, team) {
   const d = DEF[kind];
-  return Math.round(d.hp * (team > 1 ? 1 : d.B ? 1 + 0.2 * lvl(team, 'upArch') : 1 + 0.1 * lvl(team, 'upHp')));
+  return Math.round(d.hp * (team > 1 ? 1 : d.B ? 1 + 0.2 * lvl(team, 'upArch') : 1 + 0.2 * lvl(team, 'upHp')));
 }
 /** Remet la vie maximale à jour en gardant la proportion de vie restante. */
 export function refit(e) {
@@ -82,8 +82,11 @@ export function refit(e) {
   e.hp *= m / e.maxhp;
   e.maxhp = m;
 }
-/** Paysans et moines ne partent pas au combat d'eux-mêmes. */
-export const civil = (k) => k === 'worker' || k === 'monk';
+/** Paysans, moines et dirigeables ne partent pas au combat d'eux-mêmes. */
+export const civil = (k) => k === 'worker' || k === 'monk' || k === 'airship';
+export const isAir = (e) => !!DEF[e.kind].air;
+/** Un engin volant n'est à portée que de ceux qui tirent. */
+export const canHit = (u, t) => !isAir(t) || !!DEF[u.kind].proj;
 export function newEnt(o) {
   o.id = G.nid++;
   G.ents.push(o);
@@ -126,6 +129,8 @@ export function mkUnit(kind, team, x, y) {
     side: 0,
     cv: 0,
     rest: 0,
+    until: 0,
+    src: 0,
     oq: [],
   });
 }
@@ -157,10 +162,16 @@ const blank = (kind, team, tx, ty, done) => {
     plan: false,
   };
 };
+/** Pont achevé : la case d'eau s'ouvre au passage. */
+const openDeck = (b) => {
+  freeB(b);
+  deck[tIdx(b.tx, b.ty)] = 1;
+};
 const occupy = (b) => { for (let y = b.ty; y < b.ty + b.h; y++) for (let x = b.tx; x < b.tx + b.w; x++) bmap[tIdx(x, y)] = b.id; };
 export function mkBuilding(kind, team, tx, ty, done) {
   const b = newEnt(blank(kind, team, tx, ty, done));
   occupy(b);
+  if (done && kind === 'bridge') openDeck(b);
   return b;
 }
 // ---- Plans : bâtiments posés mais pas commencés. Ils vivent dans G.plans, hors de G.ents :
@@ -239,7 +250,7 @@ const tell = (team, t, cls) => bus.msg(t, cls, team);
 export function atkOf(u, t) {
   const d = DEF[u.kind];
   if (!d.atk) return 0;
-  const a = d.atk + (!u.isB ? 2 * lvl(u.team, 'upAtk') : 0);
+  const a = d.atk + (!u.isB ? lvl(u.team, 'upAtk') : 0);
   return Math.round(a * (d.proj ? 1 + 0.2 * lvl(u.team, 'upFire') : 1) * 10) / 10 + (t && d.bonus && d.bonus === t.kind ? 1 : 0);
 }
 export function supply(team) {
@@ -257,10 +268,11 @@ export function supply(team) {
 export function hasBuilt(team, k) {
   return G.ents.some((e) => !e.dead && e.team === team && e.kind === k && e.done);
 }
-export function reqMet(team, k) {
-  const r = (DEF[k] || UPG[k]).req;
-  return !r || hasBuilt(team, r);
+/** Prérequis manquants, en clair (« Dépôt, Forge »), ou une chaîne vide. */
+export function missing(team, k) {
+  return [].concat((DEF[k] || UPG[k]).req || []).filter((r) => !hasBuilt(team, r)).map((r) => DEF[r].name).join(', ');
 }
+export const reqMet = (team, k) => !missing(team, k);
 export function afford(team, c) {
   return G.res[team][0] >= c[0] && G.res[team][1] >= c[1];
 }
@@ -367,15 +379,17 @@ export function findEnemy(u, rad) {
   near(u.x, u.y, rad + 16, (e) => {
     if (e.dead || e.team === u.team || e.inside) return;
     const dd = edgeDist(u, e);
-    if (dd > rad || !canSee(u.team, e)) return;
-    const sc = dd + (e.kind === 'worker' ? TS : 0);
+    if (dd > rad || !canHit(u, e) || !canSee(u.team, e)) return;
+    let sc = dd + (e.kind === 'worker' ? TS : 0);
+    // De lui-même, un servant de catapulte évite de tirer dans la mêlée.
+    if (u.kind === 'catapult' && !isAir(e)) near(e.x, e.y, TS, (a) => { if (a.team === u.team && !a.dead && !isAir(a) && Math.hypot(a.x - e.x, a.y - e.y) < TS) sc += 4 * TS; });
     if (sc < bs) {
       bs = sc;
       best = e;
     }
   });
   for (const e of blds) {
-    if (e.dead || e.team === u.team || e.team === 2) continue;
+    if (e.dead || e.team === u.team || e.team === 2 || e.kind === 'bridge') continue;
     const dd = edgeDist(u, e);
     if (dd > rad || !canSee(u.team, e)) continue;
     const sc = dd + (DEF[e.kind].atk ? 2 : 5) * TS;
@@ -442,6 +456,8 @@ export function updUnit(u, dt) {
     u.sy0 = u.y;
     u.stuckT = 0;
   }
+  if (u.until && G.time >= u.until) return expire(u);
+  if (d.air) return fly(u, dt, d);
   const o = u.order;
   // La cible vient d'être convertie : elle est des nôtres.
   if (u.kind !== 'monk' && o.tgt && o.tgt.team === u.team) {
@@ -544,8 +560,63 @@ export function updUnit(u, dt) {
     case 'build':
       build(u, o, dt, d);
       break;
+    case 'ground':
+      shell(u, o, dt, d);
+      break;
   }
 }
+/** Vol en ligne droite, au-dessus de tout. */
+function fly(u, dt, d) {
+  const o = u.order;
+  if (o.t === 'move' || o.t === 'amove') {
+    const dx = o.x - u.x,
+      dy = o.y - u.y,
+      D = Math.hypot(dx, dy),
+      s = d.spd * dt;
+    if (D > 6) u.dir = Math.atan2(dy, dx);
+    u.moving = true;
+    if (D <= s) {
+      u.x = o.x;
+      u.y = o.y;
+      setOrder(u, { t: 'idle' });
+    } else {
+      u.x += (dx / D) * s;
+      u.y += (dy / D) * s;
+    }
+  } else if (o.t !== 'hold' && u.oq.length) setOrder(u, u.oq.shift());
+  else if (o.t !== 'hold' && o.t !== 'idle') setOrder(u, { t: 'idle' });
+}
+/** Tir forcé sur un point du sol, répété jusqu'au prochain ordre. */
+function shell(u, o, dt, d) {
+  if (Math.hypot(o.x - u.x, o.y - u.y) <= d.rng * TS) {
+    u.path = null;
+    strike(u, { x: o.x, y: o.y, isB: false, low: true, kind: 'worker' }, d);
+    return;
+  }
+  if (!u.path) {
+    const tx = tileOf(o.x),
+      ty = tileOf(o.y),
+      np = findPath(u, goalRect(tx, ty, 1, 1, d.rng - 0.7), tx, ty);
+    if (np) {
+      u.path = np;
+      u.pi = 0;
+    } else return;
+  }
+  if (moveAlong(u, dt, d.spd)) {
+    u.path = null;
+    if (++u.fail > 4) {
+      tell(u.team, 'La catapulte ne peut pas s’approcher à portée.', 'bad');
+      setOrder(u, { t: 'idle' });
+    }
+  }
+}
+/** Le milicien a fait son temps. */
+function expire(u) {
+  kill(u);
+  G.stats[u.team].lost--;
+}
+/** Miliciens d'une tour, vivants ou en préparation. */
+export const militiaOf = (b) => b.queue.filter((q) => q === 'militia').length + G.ents.filter((e) => e.src === b.id && !e.dead && e.team === b.team).length;
 export function gather(u, o, dt, d) {
   if (o.ph === 'ret') {
     if (!u.carry) {
@@ -696,7 +767,7 @@ export function clearTree(i) {
 }
 export function build(u, o, dt, d) {
   const b = o.b;
-  if (b.dead || b.done) {
+  if (b.dead || (b.done && !(o.rep && b.hp < b.maxhp))) {
     setOrder(u, { t: 'idle' });
     return;
   }
@@ -705,6 +776,18 @@ export function build(u, o, dt, d) {
     ty = b.ty;
   const dist = rectDist(u, tx, ty, dd.w, dd.h);
   if (dist > 22) {
+    // Travée encore hors d'atteinte : on avance d'abord celle qui y mène.
+    if (b.kind === 'bridge' && !ashore(b)) {
+      const nx = [...G.plans, ...G.ents].filter((q) => q.kind === 'bridge' && q.team === u.team && !q.done && !q.dead && ashore(q)).sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y))[0];
+      if (nx) {
+        u.oq.unshift(o);
+        setOrder(u, { t: 'build', b: nx });
+      } else {
+        tell(u.team, 'Travée inaccessible : reliez d’abord le pont à la rive.', 'bad');
+        setOrder(u, { t: 'idle' });
+      }
+      return;
+    }
     if (!u.path) {
       const np = findPath(u, goalRect(tx, ty, dd.w, dd.h, 1.5), tx + dd.w / 2, ty + dd.h / 2);
       if (np) {
@@ -724,6 +807,19 @@ export function build(u, o, dt, d) {
   u.working = true;
   u.path = null;
   u.dir = Math.atan2(b.y - u.y, b.x - u.x);
+  if (b.done) {
+    // Réparation : au rythme d'une construction, pour la moitié de son prix au prorata des dégâts.
+    const k = dt / dd.time,
+      c = dd.cost.map((v) => v * 0.5 * k);
+    if (!afford(u.team, c)) {
+      tell(u.team, 'Réparation interrompue : ressources insuffisantes.', 'bad');
+      setOrder(u, { t: 'idle' });
+      return;
+    }
+    pay(u.team, c);
+    b.hp = Math.min(b.maxhp, b.hp + b.maxhp * k);
+    return;
+  }
   if (b.plan) {
     // Le geste d'abord : le chantier n'apparaît qu'au moment où le premier coup porte.
     u.hit += dt;
@@ -746,12 +842,14 @@ export function build(u, o, dt, d) {
     setOrder(u, { t: 'idle' });
   }
 }
+const ashore = (b) => { for (let y = b.ty - 1; y <= b.ty + 1; y++) for (let x = b.tx - 1; x <= b.tx + 1; x++) if (passable(x, y)) return true; return false; };
 export function onBuilt(b) {
+  if (b.kind === 'bridge') openDeck(b);
   tell(b.team, `${DEF[b.kind].name} : construction terminée.`, 'good');
 }
 export function pushOut(b) {
   for (const e of G.ents) {
-    if (e.dead || e.isB || e.inside) continue;
+    if (e.dead || e.isB || e.inside || isAir(e)) continue;
     const tx = tileOf(e.x),
       ty = tileOf(e.y);
     if (tx >= b.tx && tx < b.tx + b.w && ty >= b.ty && ty < b.ty + b.h) {
@@ -769,6 +867,12 @@ export function pushOut(b) {
 export function canPlace(kind, tx, ty, team, checkExpl) {
   const d = DEF[kind];
   if (tx < 1 || ty < 1 || tx + d.w > MW - 1 || ty + d.h > MH - 1) return false;
+  if (kind === 'bridge') {
+    const i = tIdx(tx, ty);
+    if (terrain[i] !== WATER || deck[i] || bmap[i] || (checkExpl && !EXPL[team][i])) return false;
+    // À la pose, la travée doit toucher la rive ou une autre travée, même prévue.
+    return !checkExpl || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => passable(tx + a, ty + b) || [...G.plans, ...G.ents].some((q) => q.kind === 'bridge' && !q.dead && q.team === team && q.tx === tx + a && q.ty === ty + b));
+  }
   for (let y = ty; y < ty + d.h; y++)
     for (let x = tx; x < tx + d.w; x++) {
       const i = tIdx(x, y);
@@ -776,7 +880,7 @@ export function canPlace(kind, tx, ty, team, checkExpl) {
       if (checkExpl && !EXPL[team][i]) return false;
     }
   for (const e of G.ents) {
-    if (e.dead || e.isB || e.team === team || e.inside) continue;
+    if (e.dead || e.isB || e.team === team || e.inside || isAir(e)) continue;
     const ex = tileOf(e.x),
       ey = tileOf(e.y);
     if (ex >= tx && ex < tx + d.w && ey >= ty && ey < ty + d.h) return false;
@@ -843,6 +947,10 @@ export function spawnFrom(b, k) {
       }
   if (!best) best = nearestFree(b.tx, b.ty + b.h) || [b.tx, b.ty + b.h];
   const u = mkUnit(k, b.team, (best[0] + 0.5) * TS, (best[1] + 0.5) * TS);
+  if (DEF[k].life) {
+    u.until = G.time + DEF[k].life;
+    u.src = b.id;
+  }
   G.stats[b.team].made++;
   if (b.rally) {
     const R = b.rally;
@@ -855,7 +963,7 @@ export function shoot(src, t, d) {
   const sx = src.x,
     sy = src.y - (src.isB ? 36 : 8);
   const tx = t.x,
-    ty = t.y - (t.isB ? 0 : 4);
+    ty = t.y - (t.isB || d.proj === 'stone' ? 0 : 4);
   const dist = Math.hypot(tx - sx, ty - sy);
   const sp = d.proj === 'stone' ? 230 : 420;
   G.proj.push({
@@ -870,6 +978,7 @@ export function shoot(src, t, d) {
     T: Math.max(0.12, dist / sp),
     tgt: t,
     dmg: atkOf(src, d.proj === 'arrow' ? t : null),
+    air: !t.low && isAir(t),
     fire: lvl(src.team, 'upFire') > 0,
     team: src.team,
     att: src,
@@ -894,11 +1003,13 @@ export function updProj(dt) {
         if (p.tgt && !p.tgt.dead && p.tgt.team !== p.team) hurt(p.tgt, p.dmg, p.att);
       } else {
         for (const e of G.ents) {
-          if (e.dead || e.team === p.team || e.team === 2 || e.inside) continue;
-          const dd = e.isB ? edgeDist({ x: p.tx, y: p.ty, r: 0, isB: false }, e) : Math.hypot(e.x - p.tx, e.y - p.ty) - e.r;
-          if (dd <= p.splash * TS) hurt(e, p.dmg * (e.isB ? p.bonusB : 1) * (dd > TS * 0.5 ? 0.6 : 1), p.att);
+          // La pierre ne choisit pas : amis et ennemis, de 100 % au point d'impact à 0 % à une case.
+          if (e.dead || e.team === 2 || e.inside || isAir(e) !== p.air) continue;
+          const dd = e.isB ? edgeDist({ x: p.tx, y: p.ty, r: 0, isB: false }, e) : Math.hypot(e.x - p.tx, e.y - p.ty),
+            k = 1 - dd / (p.splash * TS);
+          if (k > 0) hurt(e, p.dmg * (e.isB ? p.bonusB : 1) * k, p.att);
         }
-        bus.fx('impact', p.tx, p.ty);
+        bus.fx(p.air ? 'burst' : 'impact', p.tx, p.ty);
       }
     }
   }
@@ -909,7 +1020,7 @@ export function hurt(t, amount, att) {
   const dmg = (amount * (0.85 + Math.random() * 0.15) * 100) / (100 + armOf(t));
   t.hp -= dmg;
   t.flash = 0.12;
-  alertAt(t);
+  if (!att || att.team !== t.team) alertAt(t);
   if (att && !att.dead && att.team !== t.team) react(t, att);
   if (t.hp <= 0) kill(t, att);
 }
@@ -940,6 +1051,12 @@ export function kill(e, att) {
   e.dead = true;
   if (e.isB) {
     freeB(e);
+    if (e.kind === 'bridge') {
+      deck[tIdx(e.tx, e.ty)] = 0;
+      bus.fx('splash', e.x, e.y, e);
+      for (const u of G.ents) if (!u.dead && !u.isB && !u.inside && !isAir(u) && tileOf(u.x) === e.tx && tileOf(u.y) === e.ty) kill(u, att);
+      return;
+    }
     if (e.kind !== 'mine') {
       decal({ k: 'rubble', x: e.x, y: e.y, w: e.w, t: 30, id: e.id, team: e.team });
       bus.fx('collapse', e.x, e.y, e);
@@ -978,7 +1095,7 @@ export function findWounded(u, rad) {
   let best = null,
     bs = 1e9;
   near(u.x, u.y, rad, (e) => {
-    if (e === u || e.dead || e.inside || e.team !== u.team || e.hp > e.maxhp - 1) return;
+    if (e === u || e.dead || e.inside || isAir(e) || e.team !== u.team || e.hp > e.maxhp - 1) return;
     const d = Math.hypot(e.x - u.x, e.y - u.y);
     if (d > rad) return;
     const s = d + (e.hp / e.maxhp) * 3 * TS;
@@ -1065,7 +1182,10 @@ function convert(u, o, dt, d) {
   if (closeIn(u, t, CONV.near - 4, dt, d) || D <= CONV.near) {
     u.working = true;
     u.dir = Math.atan2(t.y - u.y, t.x - u.x);
+    const beat = Math.floor(o.p / CONV.beat + 1e-6);
     o.p += dt;
+    const now = Math.floor(o.p / CONV.beat + 1e-6);
+    if (now > beat) bus.cue('conv', t.x, t.y, now); // un souffle toutes les 0,8 s acquises
     if (u.cd <= 0) {
       u.cd = 0.3;
       bus.fx('conv', t.x, t.y, t);
@@ -1111,7 +1231,7 @@ export function separate() {
     if (u.dead || u.inside) continue;
     const uw = u.order.t === 'gather' || u.order.t === 'build';
     near(u.x, u.y, 24, (v) => {
-      if (v.id <= u.id || v.dead || v.inside) return;
+      if (v.id <= u.id || v.dead || v.inside || isAir(u) !== isAir(v)) return;
       const ally = u.team === v.team;
       if (uw && ally && (v.order.t === 'gather' || v.order.t === 'build')) return;
       let dx = v.x - u.x,
@@ -1161,7 +1281,7 @@ export function separate() {
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
     if (u.dead || u.inside) continue;
-    if (!passable(tileOf(u.x), tileOf(u.y))) {
+    if (!isAir(u) && !passable(tileOf(u.x), tileOf(u.y))) {
       if (passable(tileOf(u.px), tileOf(u.py))) {
         u.x = u.px;
         u.y = u.py;

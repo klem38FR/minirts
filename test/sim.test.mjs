@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, step } from '../src/sim/world.js';
-import { G, bus, terrain, wood, bmap, tIdx } from '../src/sim/state.js';
+import { G, bus, terrain, wood, bmap, deck, tIdx } from '../src/sim/state.js';
 import * as core from '../src/sim/core.js';
 import { findPath, resetPathBudget, passable, goalRect } from '../src/sim/path.js';
-import { MW, MH, NT, TREE, GRASS, TS, DEF, UPG } from '../src/config.js';
+import { MW, MH, NT, TREE, GRASS, WATER, TS, DEF, UPG } from '../src/config.js';
 import { smart, exec, placeOk, queueAt, cancelBuilding } from '../src/sim/commands.js';
 
 const run = (s) => { for (let i = 0; i < s * 30 && G.state === 'play'; i++) step(); };
@@ -114,10 +114,10 @@ test('Forge en 5 niveaux, Académie à recherches uniques', () => {
   const f = core.mkBuilding('forge', 0, 20, 52, true), ac = core.mkBuilding('academy', 0, 24, 52, true), s = core.mkUnit('archer', 0, 800, 1700), w = own('worker')[0], h = own('hall')[0];
   assert.equal(UPG.upAtk.max, 5); assert.equal(UPG.upArm.max, 5);
   for (let i = 0; i < 5; i++) { assert.ok(exec(0, { k: 'train', b: [f.id], what: 'upAtk' })); while (f.queue.length) core.updBuilding(f, 1); }
-  assert.equal(exec(0, { k: 'train', b: [f.id], what: 'upAtk' }), false); assert.equal(core.atkOf(s), 17);
+  assert.equal(exec(0, { k: 'train', b: [f.id], what: 'upAtk' }), false); assert.equal(core.atkOf(s), 12);
   w.hp = 20; h.hp = 750;
   for (const k of ['upHp', 'upFire', 'upArch']) { assert.ok(exec(0, { k: 'train', b: [ac.id], what: k })); while (ac.queue.length) core.updBuilding(ac, 1); assert.equal(exec(0, { k: 'train', b: [ac.id], what: k }), false); }
-  assert.equal(w.maxhp, 44); assert.equal(w.hp, 22); assert.equal(h.maxhp, 1800); assert.equal(h.hp, 900); assert.equal(core.atkOf(s), 20.4); assert.equal(core.mkUnit('soldier', 0, 900, 900).maxhp, 88); assert.equal(core.mkUnit('soldier', 1, 900, 900).maxhp, 80);
+  assert.equal(w.maxhp, 48); assert.equal(w.hp, 24); assert.equal(h.maxhp, 1800); assert.equal(h.hp, 900); assert.equal(core.atkOf(s), 14.4); assert.equal(core.mkUnit('soldier', 0, 900, 900).maxhp, 96); assert.equal(core.mkUnit('soldier', 1, 900, 900).maxhp, 80);
 });
 test('l’alerte d’attaque ne sonne qu’après 10 secondes sans dégâts', () => {
   createGame('normal', 42); const keep = bus.alert; let n = 0; bus.alert = (t, x, y, big) => { if (t === 0 && big) n++; };
@@ -172,4 +172,56 @@ test('partie longue : aucune position invalide, l’IA se développe puis l’em
     for (const e of G.ents) assert.ok(Number.isFinite(e.x + e.y + e.hp) && e.x >= 0 && e.y >= 0 && e.x <= MW * TS && e.y <= MH * TS);
   }
   assert.equal(G.state, 'end'); assert.equal(G.winner, 1);
+});
+
+const field = () => { createGame('normal', 42); G.ai = null; G.reveal = true; terrain.fill(GRASS); core.rebuildGrid(); core.updVis(); };
+test('un paysan répare un bâtiment abîmé pour la moitié du prix au prorata, et s’arrête sans ressources', () => {
+  createGame('normal', 42); const f = core.mkBuilding('farm', 0, 12, 56, true), w = own('worker')[0]; f.hp = f.maxhp / 2; G.res[0] = [500, 300];
+  assert.ok(exec(0, { k: 'smart', u: [w.id], x: f.x, y: f.y, e: f.id })); run(25);
+  assert.equal(f.hp, f.maxhp); assert.equal(w.order.t, 'idle'); assert.ok(Math.abs(G.res[0][0] - (500 - 70 / 4)) < 0.2); assert.ok(Math.abs(G.res[0][1] - (300 - 40 / 4)) < 0.2);
+  assert.equal(exec(0, { k: 'repair', u: [w.id], x: f.x, y: f.y, e: f.id }), false, 'déjà intact');
+  f.hp = 100; G.res[0] = [0, 0]; exec(0, { k: 'repair', u: [w.id], x: f.x, y: f.y, e: f.id }); run(5); assert.equal(f.hp, 100); assert.equal(w.order.t, 'idle');
+});
+test('église et académie demandent un dépôt et une forge ; le pont un dépôt ; le dirigeable une académie', () => {
+  createGame('normal', 42); G.res[0] = [9e3, 9e3];
+  for (const k of ['church', 'academy']) assert.equal(core.missing(0, k), 'Dépôt, Forge');
+  core.mkBuilding('depot', 0, 20, 52, true); assert.equal(core.missing(0, 'church'), 'Forge'); assert.ok(core.reqMet(0, 'bridge')); core.mkBuilding('forge', 0, 23, 52, true); assert.ok(core.reqMet(0, 'church') && core.reqMet(0, 'academy'));
+  assert.equal(core.missing(0, 'airship'), 'Académie');
+});
+test('la conversion souffle toutes les 0,8 s acquises, cinq fois en tout', () => {
+  field(); G.upg[0].upConv = 1; const m = core.mkUnit('monk', 0, 1000, 1000), e = core.mkUnit('worker', 1, 1060, 1000), keep = bus.cue, l = []; core.setOrder(e, { t: 'hold' }); bus.cue = (n, x, y, k) => l.push([k, +(m.order.p || 4).toFixed(2)]);
+  exec(0, { k: 'convert', u: [m.id], x: e.x, y: e.y, e: e.id }); run(5); bus.cue = keep;
+  assert.deepEqual(l.map((q) => q[0]), [1, 2, 3, 4, 5]); l.forEach(([k, p]) => assert.ok(Math.abs(p - k * 0.8) < 0.05)); assert.equal(e.team, 0);
+});
+test('la catapulte tire sur un point du sol : dégâts dégressifs sur tous, nuls à une case', () => {
+  field(); const c = core.mkUnit('catapult', 0, 800, 1000), at = [1000, 1000], u = [[0, 1], [16, 0], [-16, 1], [0, 0, 33]].map(([dx, team, dy = 0]) => { const e = core.mkUnit('knight', team, at[0] + dx, at[1] + dy); e.hp = e.maxhp = 1e4; return e; });
+  const hurt = []; for (const e of u) e.order = { t: 'hold' }; G.stats[0].kills = 0;
+  assert.ok(exec(0, { k: 'ground', u: [c.id], x: at[0], y: at[1] })); core.updUnit(c, 1 / 30); const p = G.proj[0]; assert.ok(p && !p.air); p.t = p.T; core.updProj(0);
+  for (const e of u) hurt.push(1e4 - e.hp); const full = 42 * 100 / 145;
+  assert.ok(hurt[0] > full * 0.84 && hurt[0] <= full); for (const i of [1, 2]) assert.ok(hurt[i] > full * 0.42 && hurt[i] <= full * 0.501); assert.equal(hurt[3], 0);
+  assert.equal(c.order.t, 'ground');
+});
+test('le pont se bâtit sur l’eau seulement, travée après travée, ouvre le passage, et noie ceux qu’il porte en tombant', () => {
+  field(); G.res[0] = [0, 200]; core.mkBuilding('depot', 0, 20, 30, true); for (let y = 0; y < 64; y++) for (const x of [30, 31, 32]) terrain[tIdx(x, y)] = WATER;
+  const w = [core.mkUnit('worker', 0, 900, 976), core.mkUnit('worker', 0, 900, 1010)], u = w.map((x) => x.id), put = (tx) => exec(0, { k: 'build', u, kind: 'bridge', tx, ty: 30, q: true });
+  assert.equal(put(29), false, 'pas sur la terre'); assert.equal(put(31), false, 'pas au milieu de l’eau'); assert.ok(put(30) && put(31) && put(32)); assert.deepEqual(G.res[0], [0, 140]);
+  assert.ok(!passable(30, 30)); run(40); for (const x of [30, 31, 32]) { assert.ok(passable(x, 30), `travée ${x}`); assert.equal(deck[tIdx(x, 30)], 1); }
+  const s = core.mkUnit('soldier', 1, 900, 976); core.setOrder(s, { t: 'move', x: 1100, y: 976 }); let far = 0; for (let i = 0; i < 180; i++) { step(); far = Math.max(far, s.x); } assert.ok(far > 1090, 'l’ennemi traverse aussi');
+  s.x = 31.5 * 32; s.y = 30.5 * 32; const b = G.ents.find((e) => e.kind === 'bridge' && e.tx === 31);
+  core.kill(b); assert.ok(s.dead); assert.ok(!passable(31, 30)); assert.equal(deck[tIdx(31, 30)], 0);
+});
+test('le dirigeable survole tout, seuls les tireurs l’atteignent, et il ne maintient pas un camp en vie', () => {
+  field(); for (let y = 0; y < 64; y++) { terrain[tIdx(30, y)] = TREE; terrain[tIdx(31, y)] = WATER; }
+  const a = core.mkUnit('airship', 0, 900, 1000); exec(0, { k: 'move', u: [a.id], x: 1100, y: 1000 }); run(4); assert.ok(Math.abs(a.x - 1100) < 1, 'traverse arbres et eau');
+  const l = core.mkUnit('soldier', 1, 1130, 1000), r = core.mkUnit('archer', 1, 1180, 1000); core.updVis(); core.rebuildGrid();
+  assert.equal(core.findEnemy(l, 300), null); assert.equal(core.findEnemy(r, 300), a); assert.equal(exec(1, { k: 'smart', u: [l.id], x: a.x, y: a.y, e: a.id }), false);
+  run(5); assert.ok(a.hp < a.maxhp); assert.equal(l.order.t, 'idle'); const h = a.hp; a.x = 300; a.y = 300; r.x = 1800; r.y = 200; core.setOrder(r, { t: 'hold' }); run(1);
+  const c = core.mkUnit('catapult', 1, 420, 300); exec(1, { k: 'ground', u: [c.id], x: 300, y: 300 }); run(3); assert.equal(a.hp, h, 'un tir au sol passe dessous'); core.kill(c);
+  let win = null; const keep = bus.end; bus.end = (x) => { win = x; }; core.mkBuilding('bridge', 0, 31, 5, true); core.kill(own('hall')[0]); run(2); assert.equal(win, 1); bus.end = keep;
+});
+test('une tour lève 5 miliciens au plus, qui s’en vont après 30 secondes', () => {
+  createGame('normal', 42); G.ai = null; G.res[0] = [1000, 0]; const t = core.mkBuilding('tower', 0, 12, 56, true), lost = G.stats[0].lost;
+  for (let i = 0; i < 5; i++) assert.ok(exec(0, { k: 'train', b: [t.id], what: 'militia' })); assert.equal(exec(0, { k: 'train', b: [t.id], what: 'militia' }), false); assert.equal(G.res[0][0], 925);
+  run(16); assert.equal(own('militia').length, 5); assert.equal(core.supply(0).used, 4); assert.equal(exec(0, { k: 'train', b: [t.id], what: 'militia' }), false);
+  const first = own('militia')[0]; run(18); assert.ok(first.dead); assert.ok(exec(0, { k: 'train', b: [t.id], what: 'militia' })); run(14); assert.equal(own('militia').length, 1); assert.equal(G.stats[0].lost, lost);
 });

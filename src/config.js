@@ -94,9 +94,42 @@ export const DEF = {
     time: 24,
     r: 11,
     proj: 'stone',
-    splash: 1.1,
+    splash: 1,
     bonusB: 1.6,
-    desc: 'Dégâts de zone, redoutable contre les bâtiments.',
+    desc: 'Dégâts de zone sur une case, amis compris, dégressifs avec la distance. Redoutable contre les bâtiments. Peut tirer sur un point du sol.',
+  },
+  militia: {
+    name: 'Milicien',
+    hp: 55,
+    spd: 62,
+    atk: 6,
+    rng: 0.7,
+    cd: 1.0,
+    arm: 10,
+    sight: 5,
+    sup: 0,
+    cost: [15, 0],
+    time: 3,
+    r: 8,
+    life: 30,
+    desc: 'Levé par une tour, il se bat 30 secondes puis rentre chez lui. 5 au plus par tour, sans coût en population.',
+  },
+  airship: {
+    name: 'Dirigeable',
+    air: 1,
+    hp: 90,
+    spd: 84,
+    atk: 0,
+    rng: 0,
+    cd: 1,
+    arm: 0,
+    sight: 9,
+    sup: 2,
+    cost: [160, 220],
+    time: 30,
+    r: 16,
+    req: 'academy',
+    desc: 'Explore en survolant arbres, eau et bâtiments. Sans arme. Seuls les archers, les tours et les catapultes peuvent l’atteindre.',
   },
   monk: {
     name: 'Moine',
@@ -178,7 +211,8 @@ export const DEF = {
     rng: 6,
     cd: 1.3,
     proj: 'arrow',
-    desc: 'Défense automatique à distance.',
+    train: ['militia'],
+    desc: 'Défense automatique à distance. Lève des miliciens.',
   },
   forge: {
     name: 'Forge',
@@ -203,8 +237,8 @@ export const DEF = {
     time: 38,
     sight: 4,
     req: 'forge',
-    train: ['catapult'],
-    desc: 'Construit les catapultes.',
+    train: ['catapult', 'airship'],
+    desc: 'Construit les catapultes et les dirigeables.',
   },
   church: {
     name: 'Église',
@@ -215,6 +249,7 @@ export const DEF = {
     cost: [200, 160],
     time: 42,
     sight: 5,
+    req: ['depot', 'forge'],
     train: ['monk'],
     up: ['upConv'],
     desc: 'Forme les moines, qui soignent vos unités. Recherche la conversion.',
@@ -228,8 +263,21 @@ export const DEF = {
     cost: [220, 180],
     time: 40,
     sight: 5,
+    req: ['depot', 'forge'],
     up: ['upHp', 'upFire', 'upArch'],
     desc: 'Trois recherches uniques : Vigueur, Traits enflammés et Architecture.',
+  },
+  bridge: {
+    name: 'Pont',
+    B: 1,
+    w: 1,
+    h: 1,
+    hp: 260,
+    cost: [0, 20],
+    time: 6,
+    sight: 2,
+    req: 'depot',
+    desc: 'Une travée d’une case, sur l’eau seulement, accolée à la rive ou à une autre travée. Tout le monde peut y passer. S’il est détruit, ceux qui sont dessus se noient.',
   },
   mine: { name: 'Mine d’or', B: 1, w: 3, h: 3, hp: 1, sight: 0 },
 };
@@ -240,7 +288,7 @@ export const UPG = {
     time: 35,
     max: 5,
     grow: 1.35,
-    desc: '+2 d’attaque par niveau pour toutes vos unités combattantes.',
+    desc: '+1 d’attaque par niveau pour toutes vos unités combattantes.',
   },
   upArm: {
     name: 'Boucliers et armures',
@@ -248,10 +296,10 @@ export const UPG = {
     time: 35,
     max: 5,
     grow: 1.35,
-    desc: '+2 d’armure par niveau pour toutes vos unités.',
+    desc: '+1 d’armure par niveau pour toutes vos unités.',
   },
   upConv: { name: 'Conversion', cost: [1000, 0], time: 60, max: 1, desc: 'Vos moines peuvent convertir une unité ennemie : 4 secondes à moins de 6 m, puis 2 minutes de repos.' },
-  upHp: { name: 'Vigueur', cost: [350, 200], time: 50, max: 1, desc: '+10 % de vie pour toutes vos unités.' },
+  upHp: { name: 'Vigueur', cost: [350, 200], time: 50, max: 1, desc: '+20 % de vie pour toutes vos unités.' },
   upFire: { name: 'Traits enflammés', cost: [400, 300], time: 55, max: 1, desc: '+20 % d’attaque pour les archers, les tours et les catapultes.' },
   upArch: { name: 'Architecture', cost: [300, 400], time: 50, max: 1, desc: '+20 % de vie pour tous vos bâtiments.' },
   upPick: {
@@ -271,11 +319,13 @@ export const UPG = {
 };
 /** Population permise sans aucun bâtiment ; l'hôtel de ville et les fermes s'y ajoutent. */
 export const BASE_SUPPLY = 5;
-export const BUILDABLE = ['hall', 'farm', 'barracks', 'depot', 'tower', 'forge', 'workshop', 'church', 'academy'];
+export const BUILDABLE = ['hall', 'farm', 'barracks', 'bridge', 'depot', 'tower', 'forge', 'workshop', 'church', 'academy'];
+/** Miliciens vivants (ou en préparation) au plus par tour. */
+export const MILITIA_MAX = 5;
 /** Niveaux de la Forge : aspect des lanciers, archers et cavaliers, de l'équipement de départ au niveau 5. */
 export const TIERS = ['toile', 'cuir', 'fer', 'or', 'obsidienne', 'obsidienne à cimier'];
 /** Conversion par un moine : distances en pixels de simulation (une case de 32 px mesure 2 m), durées en secondes. */
-export const CONV = { near: 6 * 16, far: 12 * 16, time: 4, rest: 120 };
+export const CONV = { near: 6 * 16, far: 12 * 16, time: 4, rest: 120, beat: 0.8 };
 export const B_ARM = { tower: 80 };
 export const BARM = 60;
 export const DIFF = {

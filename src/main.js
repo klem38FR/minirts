@@ -10,9 +10,9 @@ import { ordPt } from './sim/commands.js';
 import { readPack } from './render/gl.js';
 import { createRenderer, BH } from './render/renderer.js';
 import { cam, updateCam, snapCam, project, viewQuad } from './render/camera.js';
-import { groundH } from './render/terrain.js';
+import { groundH, standH } from './render/terrain.js';
 import { $, msg, refreshUI, setIcons, blankUI, resetUI, hideTip, segInit, coarse, names } from './ui.js';
-import { sfx, AU, volumes, initAudio, probe, REPERTOIRE } from './audio.js';
+import { sfx, hear, AU, volumes, initAudio, probe, REPERTOIRE } from './audio.js';
 import { setMood, mood, renderMusic } from './music.js';
 import { apm } from './apm.js';
 import { multi, remote, sendCmd } from './multi.js';
@@ -31,6 +31,7 @@ Object.assign(bus, {
   sfx, ui: refreshUI, act: () => apm.act(), send: sendCmd, end: endGame,
   msg: (t, cls, team = ME) => (team === ME ? msg(t, cls) : remote('msg', t, cls)),
   fx: (t, x, y, e) => { if (seesPx(x, y)) R.fx(t, x, y, e); remote('fx', t, x, y, e); },
+  cue: (n, x, y, k) => { if (seesPx(x, y)) hear(n, Math.hypot(x / 16 - cam.cx, y / 16 - cam.cz) / (cam.view + 12), k); remote('cue', n, x, y, k); },
   tree: (i) => { R.treeCut(i); mmDirty = true; remote('tree', i); },
   built: (b) => R.built(b),
   decal: (d) => remote('decal', d),
@@ -72,7 +73,7 @@ function overlay(al) {
     const f = e.hp / e.maxhp, s = sel.has(e);
     if ((!s && f >= 0.999 && !(e.cv > 0)) || (foe(e) && !seeEnt(e))) continue;
     const x = (e.isB ? e.x : e.px + (e.x - e.px) * al) / 16, z = (e.isB ? e.y : e.py + (e.y - e.py) * al) / 16;
-    const p = project(x, groundH(x, z) + (e.isB ? Math.min(BH[e.kind], 9) * 0.86 : e.kind === 'knight' ? 2.75 : e.kind === 'catapult' ? 2.1 : 2.2), z);
+    const p = project(x, standH(e, x, z) + (e.isB ? Math.min(BH[e.kind], 9) * 0.86 : e.kind === 'airship' ? 5.2 : e.kind === 'knight' ? 2.75 : e.kind === 'catapult' ? 2.1 : 2.2), z);
     if (!p || p[2] > cam.dist + 60 || (cam.ground > 0.5 && p[2] > 38)) continue;
     const k = cam.focal / p[2], w = Math.max(18, Math.min(e.isB ? 130 : 70, (e.isB ? e.w * 1.2 : 0.95) * k));
     octx.fillStyle = 'rgba(0,0,0,.65)'; octx.fillRect(p[0] - w / 2 - 1, p[1] - 1, w + 2, 6);

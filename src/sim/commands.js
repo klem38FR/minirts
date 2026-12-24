@@ -1,9 +1,9 @@
 // Ordres des joueurs. L'interface fabrique des commandes en données simples ; exec() les vérifie et les applique.
 // En partie à deux, l'invité envoie ses commandes à l'hôte : exec() ne fait confiance à aucun champ reçu.
-import { TS, MW, MH, TREE, DEF, UPG, BUILDABLE } from '../config.js';
+import { TS, MW, MH, TREE, DEF, UPG, BUILDABLE, MILITIA_MAX } from '../config.js';
 import { G, bus, terrain, EXPL, ME, tIdx, tileOf } from './state.js';
 import { passable, nearestFree } from './path.js';
-import { lvl, costOf, supply, reqMet, afford, pay, refund, lackMsg, findTree, setOrder, clearQ, issue, canPlace, freeB, seeEnt, seenBy, mkPlan, dropPlan, freeBuilders, convRefusal, civil } from './core.js';
+import { lvl, costOf, supply, reqMet, afford, pay, refund, lackMsg, findTree, setOrder, clearQ, issue, canPlace, freeB, seeEnt, seenBy, mkPlan, dropPlan, freeBuilders, convRefusal, civil, missing, isAir, canHit, militiaOf } from './core.js';
 
 const MAXQ = 40; // ordres enchaînés par unité
 export const ownUnits = () => G.sel.filter((e) => !e.dead && e.team === ME && !e.isB);
@@ -28,6 +28,7 @@ export function formation(wx, wy, n) {
 export function ordPt(o) {
   if (!o) return null;
   if (o.t === 'move' || o.t === 'amove') return [o.x, o.y, o.t === 'amove' ? '#e45f4c' : '#78d08a'];
+  if (o.t === 'ground') return [o.x, o.y, '#ff8a3c'];
   if (o.t === 'build') {
     const b = o.b, d = DEF[b.kind];
     return [(b.tx + d.w / 2) * TS, (b.ty + d.h / 2) * TS, '#d3a748'];
@@ -46,7 +47,10 @@ function lastPos(u, sh) {
   const p = sh && u.oq.length ? ordPt(u.oq[u.oq.length - 1]) : null;
   return p || [u.x, u.y];
 }
-function cmdMove(units, wx, wy, amove, sh) {
+function cmdMove(all, wx, wy, amove, sh) {
+  // Les dirigeables visent le point exact, en grille lâche, quel que soit le terrain.
+  const air = all.filter(isAir), units = all.filter((u) => !isAir(u));
+  air.forEach((u, i) => give(u, { t: 'move', x: Math.min(MW * TS - TS, wx + (i % 3) * 44), y: Math.min(MH * TS - TS, wy + ((i / 3) | 0) * 44) }, sh));
   const t = amove ? 'amove' : 'move', left = [...units];
   for (const s of formation(wx, wy, units.length)) {
     if (!left.length) break;
@@ -71,11 +75,18 @@ function cmdGather(ws, mine, tree, sh) {
   }
 }
 
+/** Envoie des paysans réparer un bâtiment allié abîmé. */
+function mendAll(ws, e, sh, team = e?.team) {
+  if (!e || !e.isB || !e.done || e.team !== team || e.hp >= e.maxhp || !ws.length) return false;
+  ws.forEach((u) => give(u, { t: 'build', b: e, rep: true }, sh));
+  return true;
+}
 /** Attaque une cible. Les moines convertissent s'ils le peuvent, sinon ils suivent la troupe en soignant. */
 function strikeAt(us, e, sh) {
   for (const u of us) {
-    if (u.kind !== 'monk') give(u, { t: 'attack', tgt: e }, sh);
-    else if (!e.isB && !convRefusal(u)) give(u, { t: 'convert', tgt: e, p: 0 }, sh);
+    if (isAir(u)) give(u, { t: 'move', x: e.x, y: e.y }, sh);
+    else if (u.kind !== 'monk' && canHit(u, e)) give(u, { t: 'attack', tgt: e }, sh);
+    else if (u.kind === 'monk' && !e.isB && !isAir(e) && !convRefusal(u)) give(u, { t: 'convert', tgt: e, p: 0 }, sh);
     else if (us.length > 1) give(u, { t: 'amove', x: e.x, y: e.y }, sh);
   }
 }
@@ -103,7 +114,8 @@ export function exec(team, c) {
       if (!us.length || x == null || y == null) return false;
       const rest = () => { const f = us.filter((u) => u.kind !== 'worker'); if (f.length) cmdMove(f, x, y, false, sh); };
       if (foe) {
-        if (us.length === 1 && us[0].kind === 'monk') { const why = e.isB ? 'Un bâtiment ne se convertit pas.' : convRefusal(us[0]); if (why) return tell(team, why); }
+        if (us.length === 1 && us[0].kind === 'monk') { const why = e.isB ? 'Un bâtiment ne se convertit pas.' : isAir(e) ? 'Un dirigeable est trop haut pour être converti.' : convRefusal(us[0]); if (why) return tell(team, why); }
+        if (isAir(e) && !us.some((u) => isAir(u) || canHit(u, e))) return tell(team, 'Trop haut : seuls les archers, les tours et les catapultes atteignent un dirigeable.');
         strikeAt(us, e, sh);
         return true;
       }
@@ -115,7 +127,8 @@ export function exec(team, c) {
         if (tr != null) { cmdGather(workers, null, tr, sh); rest(); return true; }
         if (e && e.team === team && e.isB && !e.done) { workers.forEach((u) => give(u, { t: 'build', b: e }, sh)); rest(); return true; }
         const full = workers.filter((u) => u.carry);
-        if (e && e.team === team && e.isB && e.done && DEF[e.kind].drop && full.length) { full.forEach((u) => give(u, { t: 'gather', ph: 'ret', drop: e }, sh)); return true; }
+        if (e && e.team === team && e.isB && e.done && DEF[e.kind].drop && full.length) { full.forEach((u) => give(u, { t: 'gather', ph: 'ret', drop: e }, sh)); mendAll(workers.filter((u) => !u.carry), e, sh); return true; }
+        if (mendAll(workers, e, sh, team)) { rest(); return true; }
       }
       cmdMove(us, x, y, false, sh);
       return true;
@@ -130,6 +143,16 @@ export function exec(team, c) {
       if (e && e.kind === 'mine') cmdGather(workers, e, null, sh); else if (tr != null) cmdGather(workers, null, tr, sh); else return false;
       return true;
     }
+    case 'repair':
+      if (!workers.length || !e || !e.isB || e.team !== team) return tell(team, 'Choisissez un de vos bâtiments.');
+      if (!e.done) { workers.forEach((u) => give(u, { t: 'build', b: e }, sh)); return true; }
+      return mendAll(workers, e, sh) || tell(team, 'Ce bâtiment est intact.');
+    case 'ground': {
+      const cs = us.filter((u) => u.kind === 'catapult');
+      if (!cs.length || x == null || y == null) return false;
+      cs.forEach((u) => give(u, { t: 'ground', x, y }, sh));
+      return true;
+    }
     case 'heal': case 'convert': {
       const ms = us.filter((u) => u.kind === 'monk');
       if (!ms.length || !e || e.isB) return false;
@@ -139,6 +162,7 @@ export function exec(team, c) {
         return true;
       }
       if (!foe) return tell(team, 'Choisissez une unité ennemie.');
+      if (isAir(e)) return tell(team, 'Un dirigeable est trop haut pour être converti.');
       const ok = ms.filter((u) => !convRefusal(u));
       if (!ok.length) return tell(team, convRefusal(ms[0]));
       ok.forEach((u) => give(u, { t: 'convert', tgt: e, p: 0 }, sh));
@@ -151,7 +175,7 @@ export function exec(team, c) {
       if (!workers.length || !BUILDABLE.includes(k) || !Number.isInteger(c.tx) || !Number.isInteger(c.ty)) return false;
       const w = pickBuilder(workers, (c.tx + DEF[k].w / 2) * TS, (c.ty + DEF[k].h / 2) * TS, sh);
       if (G.plans.length > 150 || (sh && w.oq.length >= MAXQ)) return false;
-      if (!reqMet(team, k)) return tell(team, `Nécessite : ${DEF[DEF[k].req].name}.`);
+      if (!reqMet(team, k)) return tell(team, `Nécessite : ${missing(team, k)}.`);
       if (!placeOk(k, c.tx, c.ty, team)) return tell(team, 'Emplacement impossible ici.');
       if (!afford(team, DEF[k].cost)) return tell(team, lackMsg(DEF[k].cost, team));
       pay(team, DEF[k].cost);
@@ -161,7 +185,7 @@ export function exec(team, c) {
       return true;
     }
     case 'train': {
-      const k = c.what, b = bs.filter((b) => b.done && ((DEF[b.kind].train || []).includes(k) || (DEF[b.kind].up || []).includes(k))).sort((p, q) => p.queue.length - q.queue.length)[0];
+      const k = c.what, b = pickTrainer(team, bs.filter((b) => (DEF[b.kind].train || []).includes(k) || (DEF[b.kind].up || []).includes(k)), k);
       if (!b) return false;
       const why = trainRefusal(team, b, k);
       if (why) return why === true ? false : tell(team, why);
@@ -194,10 +218,16 @@ export function exec(team, c) {
   }
   return false;
 }
+/** Bâtiment qui prendra la commande : la file la plus courte parmi ceux qui peuvent l'accepter. */
+function pickTrainer(team, bs, k) {
+  const l = bs.filter((b) => b.done).sort((p, q) => p.queue.length - q.queue.length);
+  return l.find((b) => !trainRefusal(team, b, k)) || l[0];
+}
 /** Raison d'un refus de formation ou de recherche (texte, true = refus muet), sinon null. */
 export function trainRefusal(team, b, k) {
   if (UPG[k] && (researching(team, k) || lvl(team, k) >= UPG[k].max)) return true;
-  if (!reqMet(team, k)) return `Nécessite : ${DEF[(DEF[k] || UPG[k]).req].name}.`;
+  if (!reqMet(team, k)) return `Nécessite : ${missing(team, k)}.`;
+  if (k === 'militia' && militiaOf(b) >= MILITIA_MAX) return `Cette tour a déjà ${MILITIA_MAX} miliciens.`;
   if (b.queue.length >= 5) return 'File d’attente pleine (5 maximum).';
   if (!afford(team, costOf(team, k))) return lackMsg(costOf(team, k), team);
   if (DEF[k]) { const s = supply(team); if (s.used + DEF[k].sup > s.cap) return s.cap >= 100 ? 'Ravitaillement maximum atteint.' : 'Ravitaillement insuffisant : construisez une ferme.'; }
@@ -225,6 +255,7 @@ export function smart(units, x, y, sh, e) {
   else if (w && treeAt(x, y) != null) (col = '#b07a45'), (what = 'wood');
   else if (w && e && e.team === ME && e.isB && !e.done) (col = '#d3a748'), (what = 'build');
   else if (w && e && e.team === ME && e.isB && DEF[e.kind].drop && units.some((u) => u.carry)) (col = '#d3a748'), (what = 'ret');
+  else if (w && e && e.team === ME && e.isB && e.done && e.hp < e.maxhp) (col = '#d3a748'), (what = 'build');
   mark(x, y, col);
   voice(what, units);
   send(c);
@@ -243,6 +274,9 @@ export function doTarget(x, y, sh, e) {
     const g = e && e.kind === 'mine';
     if (g || treeAt(x, y) != null) { mark(x, y, g ? '#efc94c' : '#b07a45'); send({ k: 'gather', ...c }); }
     else bus.msg('Choisissez une mine d’or ou un arbre.', 'bad', ME);
+  } else if (m.cmd === 'repair' || m.cmd === 'ground') {
+    mark(x, y, m.cmd === 'repair' ? '#d3a748' : '#ff8a3c');
+    send({ k: m.cmd, ...c });
   } else if (m.cmd === 'heal' || m.cmd === 'convert') {
     mark(x, y, m.cmd === 'heal' ? '#ffe7a0' : '#c79bff');
     send({ k: m.cmd, ...c });
@@ -259,7 +293,7 @@ export function startTarget(cmd) { G.mode = { t: 'target', cmd }; bus.ui(true); 
 export function cancelMode() { G.mode = null; bus.ui(true); }
 const refuse = (t) => bus.msg(t, 'bad', ME);
 export function startPlace(k, wx, wy) {
-  if (!reqMet(ME, k)) return refuse(`Nécessite : ${DEF[DEF[k].req].name}.`);
+  if (!reqMet(ME, k)) return refuse(`Nécessite : ${missing(ME, k)}.`);
   if (!afford(ME, DEF[k].cost)) return refuse(lackMsg(DEF[k].cost));
   G.mode = { t: 'place', kind: k, tx: 0, ty: 0, ok: false };
   moveGhost(wx, wy);
@@ -289,9 +323,10 @@ export function moveGhost(wx, wy) {
   m.ok = placeOk(m.kind, m.tx, m.ty);
 }
 export function confirmPlace(keep) {
-  keep = !!(keep || G.shiftLock);
   const m = G.mode;
   if (!m || m.t !== 'place') return;
+  const span = m.kind === 'bridge'; // on pose les travées d'affilée, sans tenir Maj
+  keep = !!(keep || G.shiftLock || span);
   const d = DEF[m.kind], cx = (m.tx + d.w / 2) * TS, cy = (m.ty + d.h / 2) * TS;
   m.ok = placeOk(m.kind, m.tx, m.ty);
   if (!m.ok) return refuse('Emplacement impossible ici.');
@@ -299,11 +334,11 @@ export function confirmPlace(keep) {
   if (!ws.length || !afford(ME, d.cost)) { G.mode = null; if (ws.length) refuse(lackMsg(d.cost)); return bus.ui(true); }
   mark(cx, cy, '#d3a748');
   send({ k: 'build', u: ids(ws), kind: m.kind, tx: m.tx, ty: m.ty, q: keep });
-  if (keep) { m.ok = placeOk(m.kind, m.tx, m.ty); if (!G.shiftLock) G.placedQ = true; } else { G.mode = null; G.menu = 'main'; }
+  if (keep) { m.ok = placeOk(m.kind, m.tx, m.ty); if (!G.shiftLock) G.placedQ = !span; } else { G.mode = null; G.menu = 'main'; }
   bus.ui(true);
 }
 export function queueAt(blds, k) {
-  const b = blds.filter((b) => b.done).sort((a, b) => a.queue.length - b.queue.length)[0];
+  const b = pickTrainer(ME, blds, k);
   if (!b) return;
   const why = trainRefusal(ME, b, k);
   if (why) return why === true ? undefined : refuse(why);

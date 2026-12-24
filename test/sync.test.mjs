@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, step } from '../src/sim/world.js';
-import { G, setG, setMe, bus, terrain, VIS, bmap } from '../src/sim/state.js';
+import { G, setG, setMe, bus, terrain, VIS, bmap, deck } from '../src/sim/state.js';
 import * as core from '../src/sim/core.js';
 import { exec } from '../src/sim/commands.js';
 import { HostSync, hostEvents, applyStart, applySnap, clientTick } from '../src/net/sync.js';
@@ -92,4 +92,11 @@ test('un plan de l’hôte reste secret, celui de l’invité lui parvient puis 
   for (const s of log.slice(1)) { clientTick(0.1); applySnap(s, (now += 100)); if (G.plans.length) { saw++; assert.equal(bmap[12 * 64 + 50], 0); } }
   assert.ok(saw > 0); const f = G.byId.get(shown); assert.equal(f.plan, false); assert.ok(f.done); assert.equal(bmap[12 * 64 + 50], shown); assert.equal(G.byId.get(w0).team, 1);
   assert.equal(G.ents.filter((e) => e.team === 1).length, truth.ents.length); setMe(0);
+});
+test('pont, milicien et dirigeable parviennent à l’invité', () => {
+  let ids; const { log } = hostGame(12, (i) => { if (i !== 3) return;
+    for (const [x, y] of [[50, 14], [50, 15]]) terrain[y * 64 + x] = 1; core.mkBuilding('depot', 1, 47, 8, true); const t = core.mkBuilding('tower', 1, 50, 9, true), b = core.mkBuilding('bridge', 1, 50, 14, true), a = core.mkUnit('airship', 1, 52 * TS, 12 * TS);
+    assert.ok(exec(1, { k: 'train', b: [t.id], what: 'militia' })); core.setOrder(a, { t: 'move', x: 1000, y: 300 }); ids = [t.id, b.id, a.id]; });
+  setMe(1); let now = 0; applyStart(log[0], now); for (const s of log.slice(1)) { clientTick(0.1); applySnap(s, (now += 100)); }
+  assert.equal(deck[14 * 64 + 50], 1); assert.equal(bmap[14 * 64 + 50], 0); const m = G.ents.find((e) => e.kind === 'militia'); assert.equal(m.src, ids[0]); assert.ok(m.until > G.time + 15); assert.equal(core.militiaOf(G.byId.get(ids[0])), 1); assert.ok(Math.abs(G.byId.get(ids[2]).x - 1000) < 2); setMe(0);
 });

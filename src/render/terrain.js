@@ -1,6 +1,6 @@
 // Relief : hauteurs, matières au sol, terrassement sous les bâtiments, plan d'eau.
-import { MW, MH, WATER, TREE } from '../config.js';
-import { terrain, tIdx } from '../sim/state.js';
+import { MW, MH, WATER, TREE, DEF } from '../config.js';
+import { terrain, deck, tIdx } from '../sim/state.js';
 import { gnoise } from '../sim/map.js';
 
 const N = MW * 4 + 1; // un sommet tous les 0,5 m
@@ -14,6 +14,19 @@ export function groundH(x, z) {
   const u = clampi(x * 2, 0, N - 1.001), v = clampi(z * 2, 0, N - 1.001), i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * N + i;
   return (H[k] * (1 - a) + H[k + 1] * a) * (1 - b) + (H[k + N] * (1 - a) + H[k + N + 1] * a) * b;
 }
+/** Altitude de croisière des dirigeables, juste au-dessus des plus grands arbres (m). */
+export const ALT = 9.2;
+const DECK = 0.53; // tablier des ponts, voir BRIDGE_Z dans blender/world.py
+/** Hauteur où l'on pose le pied : relief, tablier de pont ou rampe d'accès. */
+export function walkH(x, z) {
+  const g = groundH(x, z), X = clampi((x / 2) | 0, 1, MW - 2), Y = clampi((z / 2) | 0, 1, MH - 2);
+  if (deck[tIdx(X, Y)]) return DECK;
+  let h = g;
+  for (const [a, b, d] of [[1, 0, X * 2 + 2 - x], [-1, 0, x - X * 2], [0, 1, Y * 2 + 2 - z], [0, -1, z - Y * 2]]) if (d < 1.35 && deck[tIdx(X + a, Y + b)]) h = Math.max(h, DECK - d * 0.34);
+  return h;
+}
+/** Hauteur des pieds d'une unité, ou de la quille d'un dirigeable. */
+export const standH = (e, x, z) => (DEF[e.kind].air ? ALT : e.isB ? (e.kind === 'bridge' ? 0 : groundH(x, z)) : walkH(x, z));
 /** Part d'un type de case autour d'un point (m), adoucie. */
 function around(x, z, type, r) {
   let s = 0, w = 0;

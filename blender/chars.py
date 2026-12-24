@@ -1275,4 +1275,138 @@ def catapult():
     return m, rig
 
 
-ALL = {'worker': worker, 'soldier': soldier, 'archer': archer, 'knight': knight, 'catapult': catapult, 'monk': monk}
+# ------------------------------------------------------------ milicien des tours
+def militia():
+    """Paysan levé à la hâte : gambison, cervelière de cuir, fourche de guerre et rondache."""
+    rig = Rig('militia'); hu = Human(rig); m = MB(17); b = Body(m, hu)
+    b.head(SKIN2, '#5a3a20', .5); b.hair('#5a3a20'); m.part = 7; b.beard('#5a3a20', .03); m.part = 0
+    GA = '#a8956c'
+    b.torso(GA, 'cloth', 1.12); b.skirt(GA, 'cloth', .66, .215, 9, r0=.156, amp=.010, trim=mul(GA, .6))
+    for i in range(9):      # surpiqûres du gambison
+        z = 1.08 + i * .036; m.loft([((0, 0, z), .172, .124), ((0, 0, z + .008), .174, .126)], 20, mul(GA, .72), 'cloth', w_torso, (False, False), expo=.9) if i % 2 == 0 else None
+    # écharpe d'équipe en travers du torse, ceinture
+    m.tube([(.17, .05, 1.42), (.13, -.09, 1.38), (.02, -.150, 1.24), (-.10, -.135, 1.12), (-.165, -.02, 1.05), (-.10, .12, 1.10), (.04, .15, 1.24), (.15, .10, 1.39), (.17, .05, 1.42)], .030, 7, BLUE, 'team', w_torso)
+    b.belt(1.035, .164, LEA_D, .040)
+    m.loft([((0, .01, 1.37), .205, .150), ((0, .012, 1.42), .180, .132), ((0, .012, 1.47), .118, .100), ((0, .010, 1.51), .088, .090), ((0, .010, 1.505), .068, .07)], 20, BLUE, 'team', w_torso, (False, False))
+    for s in (1, -1):
+        b.arm(s, [(-.03, .070), (.08, .071), (.3, .063), (.5, .058), (.7, .052), (.82, .047), (.84, .038)], GA, 'cloth'); b.arm(s, [(.80, .037), (.90, .034), (.96, .028), (1.02, .026)], SKIN2, 'skin'); b.fist(s, SKIN2)
+        b.leg(s, [(.95, .07), (.8, .070), (.62, .064), (.5, .058), (.4, .056), (.3, .053), (.18, .042), (.08, .038)], '#5d4c38', 'cloth'); b.boot(s, '#3e2a1b', .025, cuff=.22)
+    m.part = 5      # cervelière de cuir clouté
+    m.loft([((0, .004, 1.700), .097, .117), ((0, .004, 1.75), .098, .118), ((0, .006, 1.80), .086, .105), ((0, .01, 1.85), .052, .068), ((0, .012, 1.88), .012, .015)], 22, LEA, 'leather', 'head'); m.loft([((0, .004, 1.698), .102, .122), ((0, .004, 1.722), .102, .122)], 22, STEEL_D, 'iron', 'head', (False, False), smooth=False)
+    for i in range(10): a = i * math.pi / 5; m.sphere((.103 * math.cos(a), .004 + .123 * math.sin(a), 1.71), .009, STEEL, 'steel', 6, 4, w='head')
+    m.part = 6
+    hood(m, BLUE, 'team', 'head'); m.part = 0
+    # fourche de guerre
+    keep = m.xf; m.xf = hu.hand_mtx(-1, True); t = 'tool.R'
+    m.loft([((0, .80, 0), .014, .014, (0, -1, 0)), ((0, -.92, 0), .013, .013, (0, -1, 0))], 8, WOOD, 'woody', t); m.cyl((0, -.86, 0), (0, -.98, 0), .020, .017, 8, STEEL_D, 'iron', w=t)
+    m.tube([(-.085, -1.06, 0), (-.06, -1.0, 0), (0, -.975, 0), (.06, -1.0, 0), (.085, -1.06, 0)], .011, 6, STEEL_D, 'iron', t)
+    for x in (-.085, 0, .085): m.loft([((x, -.99 if x == 0 else -1.05, 0), .011, .011, (0, -1, 0)), ((x * 1.05, -1.24, 0), .008, .008, (0, -1, 0)), ((x * 1.05, -1.33, 0), .001, .001, (0, -1, 0))], 6, STEEL, 'steel', t)
+    # rondache
+    m.xf = hu.hand_mtx(1, True); q = 'tool.L'
+    m.loft([((.020, 0, 0), .235, .235, (1, 0, 0)), ((.045, 0, 0), .235, .235, (1, 0, 0)), ((.060, 0, 0), .12, .12, (1, 0, 0))], 22, BLUE, 'shield', q); m.tube([(.034, .236 * math.cos(a), .236 * math.sin(a)) for a in [i * math.pi / 12 for i in range(25)]], .014, 6, STEEL_D, 'iron', q)
+    m.sphere((.055, 0, 0), (.045, .070, .070), STEEL_D, 'iron', 12, 8, w=q)
+    for i in range(8): a = i * math.pi / 4; m.sphere((.052, .175 * math.cos(a), .175 * math.sin(a)), .012, STEEL, 'steel', 6, 4, w=q)
+    m.xf = keep
+    SHL = lambda P, x=.30, y=-.25, z=1.14, nx=.62: P.update({'handL': ((x, y, z), (.8, .3, -.6)), 'toolL': ((.04, 0, 1), 'x', (nx, -.8, 0))})
+
+    def idle(t):
+        P = breathe(t); P['handR'] = ((-.30, -.18, 1.08 + .003 * math.sin(6.28 * t)), (-.6, .7, -.5)); P['toolR'] = ((-.05, -.10, 1), 'z', (0, 1, 0)); SHL(P); return hu.pose(P)
+
+    def run(t):
+        P = run_params(t, lean=12); a = math.cos(6.283 * (t + .5)); by = P['hip'][2]
+        P['handR'] = ((-.28, -.12 - .08 * a, 1.05 + by * .8), (-.6, .8, -.2)); P['toolR'] = ((.04, -.86, .50), 'z', (0, .5, .86)); SHL(P, .29, -.27, 1.14 + by, .5); return hu.pose(P)
+
+    def att(t):
+        G = keys(t, [(0, (-.29, .16, 1.16)), (.14, (-.15, -.58, 1.22)), (.24, (-.15, -.58, 1.20)), (.55, (-.27, -.05, 1.16)), (1, (-.29, .16, 1.16))]); k = keys(t, [(0, 0), (.14, 1), (.24, 1), (.55, .15), (1, 0)])
+        P = {'hip': (0, .05 - .20 * k, -.09 - .05 * k), 'hipr': (6 * k, 0, -20 + 30 * k), 'spine': (5 + 9 * k, 0, -10 + 16 * k), 'chest': (3 + 7 * k, 0, -14 + 32 * k), 'head': (-5 - 10 * k, 0, 36 - 56 * k),
+             'footL': (.13, -.28 - .12 * k, .085), 'footR': (-.16, .27, .085 + .03 * k), 'footrR': (22 * k, 0, -38), 'handR': (G, (-.8, .5, -.1)), 'toolR': ((.08, -1, .04), 'z', (0, .1, 1))}
+        SHL(P, .27, -.33 - .08 * k, 1.18, .45); return hu.pose(P)
+    rig.clips = [('idle', True, cyc(24, idle)), ('run', True, cyc(20, run)), ('attack', True, cyc(28, att)), ('die', False, once(20, lambda t: hu.pose(die_params(t))))]
+    return m, rig
+
+
+# ------------------------------------------------------------ dirigeable
+def airship():
+    """Nef volante : ballon de toile cousue dans un filet, coque de navire, voiles-ailes battantes, brasero."""
+    rig = Rig('airship'); rig.bone('body', None, (0, 0, 1.2), (0, -.6, 1.2))
+    for s, n in ((1, 'L'), (-1, 'R')): rig.bone('wing.' + n, 'body', (s * .55, -.1, .80), (s * 1.6, -.1, .95))
+    rig.bone('rudder', 'body', (0, 2.75, 2.75), (0, 3.5, 2.75)); rig.bone('flame', 'body', (0, .15, 1.15), (0, .15, 1.6))
+    base = T(.0, 1.02, .34); hu = Human(rig, 'a.', base, 'body'); m = MB(18); b = Body(m, hu); bw = 'body'
+    O, OD, CR = '#8a6238', '#5b3d21', '#e4d6b4'
+    # ballon : fuseaux alternés, galbe en poisson
+    C = V((0, .15, 3.05)); LN, RD = 3.45, 1.30
+    prof = lambda v: RD * (math.sin(math.pi * v ** .86) ** .72)
+    seg, nv = 24, 18
+    P_ = lambda u, v, o=0: C + V(((prof(v) + o) * math.cos(u), -LN + 2 * LN * v, (prof(v) + o) * .96 * math.sin(u)))
+    for g in range(12):
+        a0 = 2 * math.pi * g / 12; col, mt = (BLUE, 'team') if g % 2 == 0 else (CR, 'cloth')
+        m.grid(lambda u, v, a0=a0: P_(a0 + u * math.pi / 6, .015 + v * .97, .012 * math.sin(math.pi * u) * math.sin(math.pi * v)), 3, nv, col, mt, bw)
+    m.sphere(C + V((0, -LN + .02, 0)), (.20, .26, .20), GOLD, 'gold', 12, 8, w=bw); m.cyl(C + V((0, -LN - .15, 0)), C + V((0, -LN - .55, 0)), .035, .004, 8, GOLD, 'gold', w=bw); m.sphere(C + V((0, LN - .04, 0)), (.16, .20, .16), GOLD, 'gold', 10, 7, w=bw)
+    for v in (.12, .28, .44, .60, .76, .90): m.tube([P_(i * math.pi / 14, v, .022) for i in range(29)], .018 if v not in (.28, .76) else .030, 5, '#b89a62' if v not in (.28, .76) else LEA, 'cloth' if v not in (.28, .76) else 'leather', bw)
+    for g in range(12): m.tube([P_(2 * math.pi * g / 12, .02 + .96 * i / 16, .018) for i in range(17)], .013, 5, '#b89a62', 'cloth', bw)
+    for s in (1, -1): emblem(m, M.Translation(C + V((s * (RD + .035), -.35, 0))) @ M(((0, 0, s), (s, 0, 0), (0, 1, 0))).to_4x4(), .60, .02, bw)
+    # rapiéçages
+    rn = random.Random(3)
+    for i in range(7):
+        a, v = rn.uniform(0, 6.28), rn.uniform(.2, .8); d = .06
+        m.grid(lambda u, w, a=a, v=v: P_(a + (u - .5) * .30, v + (w - .5) * d, .020), 2, 2, mul(CR, rn.uniform(.62, .85)), 'cloth', bw)
+    # empennage de toile tendue
+    for a, n in ((90, 'body'), (210, 'body'), (330, 'body')):
+        d = V((math.cos(rad(a)), 0, math.sin(rad(a)))); o = C + V((0, LN, 0))
+        pts = [o + d * .30 + V((0, -1.25, 0)) + d * .62, o + d * 1.45 + V((0, -.30, 0)), o + d * 1.30 + V((0, .35, 0)), o + d * .10 + V((0, .10, 0))]
+        m.add(pts, [(0, 1, 2, 3)], BLUE if a == 90 else CR, 'team' if a == 90 else 'cloth', bw, False)
+        for q, r in zip(pts, pts[1:] + pts[:1]): m.beam(q, r, .045, .045, O, 'woody', up=(0, 0, 1) if a != 90 else (1, 0, 0), w=bw)
+    m.add([V((0, 2.80, 2.55)), V((0, 3.85, 2.10)), V((0, 3.95, 3.45)), V((0, 2.95, 3.30))], [(0, 1, 2, 3)], BLUE, 'team', 'rudder', False)
+    for q, r in (((0, 2.80, 2.55), (0, 3.85, 2.10)), ((0, 3.85, 2.10), (0, 3.95, 3.45)), ((0, 3.95, 3.45), (0, 2.95, 3.30)), ((0, 3.0, 2.95), (0, 3.92, 2.75))): m.beam(q, r, .04, .04, O, 'woody', up=(1, 0, 0), w='rudder')
+    # coque : bordés à clins, étrave en col de dragon
+    hull = lambda v: (.10 + .58 * math.sin(math.pi * min(1, .10 + v * .86)) ** .75, .16 + .34 * (2 * abs(v - .52)) ** 2.4)
+    for j in range(5):
+        z0, z1 = j / 5, (j + 1.12) / 5
+        for s in (1, -1): m.grid(lambda u, w, s=s, z0=z0, z1=z1, j=j: V((s * (hull(u)[0] * (.18 + .82 * (z0 + (z1 - z0) * w) ** .55) + .014 * (1 - w)), -1.75 + 3.3 * u, hull(u)[1] + .02 + .62 * (z0 + (z1 - z0) * w))), 14, 1, mul(O, .84 + .10 * (j % 2) + .03 * j), 'woody', bw)
+    m.grid(lambda u, w: V(((w - .5) * 2 * hull(.06 + u * .88)[0] * .86, -1.75 + 3.3 * (.06 + u * .88), .36 + (hull(.06 + u * .88)[1] - .16) * .4)), 12, 4, OD, 'woody', bw)
+    for s in (1, -1): m.tube([(s * hull(i / 14)[0], -1.75 + 3.3 * i / 14, hull(i / 14)[1] + .66) for i in range(15)], .035, 6, OD, 'woody', bw)
+    m.tube([(0, 1.60, .55), (0, .8, .17), (0, -.4, .15), (0, -1.35, .30), (0, -1.78, .62), (0, -2.0, 1.02), (0, -2.02, 1.32), (0, -2.22, 1.50)], .055, 8, OD, 'woody', bw)
+    m.loft([((0, -2.05, 1.42), .07, .08, (0, -1, .5)), ((0, -2.20, 1.52), .10, .11, (0, -1, .3)), ((0, -2.42, 1.50), .07, .07, (0, -1, -.1)), ((0, -2.62, 1.44), .045, .04, (0, -1, -.1))], 10, GOLD, 'gold', bw)
+    for s in (1, -1): m.sphere((s * .075, -2.27, 1.57), .025, '#c8322a', 'glow', 8, 6, w=bw); m.loft([((s * .05, -2.12, 1.58), .03, .03), ((s * .09, -1.98, 1.72), .018, .018), ((s * .10, -1.86, 1.80), .002, .002)], 7, GOLD, 'gold', bw)
+    for i in range(4):      # écus aux flancs
+        for s in (1, -1): y = -1.0 + i * .52; u = (y + 1.75) / 3.3; x = s * (hull(u)[0] + .03); m.loft([((x, y, hull(u)[1] + .50), .15, .15, (s, 0, 0)), ((x + s * .03, y, hull(u)[1] + .50), .14, .14, (s, 0, 0)), ((x + s * .05, y, hull(u)[1] + .50), .04, .04, (s, 0, 0))], 14, BLUE if i % 2 else CR, 'team' if i % 2 else 'cloth', bw)
+    # suspentes
+    for y in (-1.45, -.8, -.1, .6, 1.3):
+        u = (y + 1.75) / 3.3; v = (y + .1 + LN) / (2 * LN)
+        for s in (1, -1): m.cyl((s * hull(u)[0], y, hull(u)[1] + .66), P_(rad(-28 if s > 0 else 208), v, .02), .012, .012, 5, '#c2a56c', 'cloth', w=bw)
+    # brasero et flamme sous le ballon
+    m.cyl((0, .15, .38), (0, .15, .95), .05, .05, 8, '#4a4d52', 'iron', w=bw); m.loft([((0, .15, .92), .10, .10), ((0, .15, 1.0), .20, .20), ((0, .15, 1.14), .24, .24), ((0, .15, 1.12), .20, .20), ((0, .15, 1.02), .15, .15)], 12, '#4a4d52', 'iron', bw)
+    for i in range(12): a = rn.uniform(0, 6.28); r = rn.uniform(0, .15); m.sphere((r * math.cos(a), .15 + r * math.sin(a), 1.10), .05, '#ff7a22' if i % 3 else '#2b2320', 'glow' if i % 3 else 'rock', 6, 4, w=bw)
+    m.loft([((0, .15, 1.10), .15, .15), ((.02, .15, 1.28), .17, .17), ((-.02, .15, 1.50), .09, .09), ((0, .15, 1.74), .004, .004)], 9, '#ff9a38', 'glow', 'flame'); m.loft([((0, .15, 1.10), .09, .09), ((0, .15, 1.26), .09, .09), ((0, .15, 1.50), .003, .003)], 8, '#ffe08a', 'glow', 'flame')
+    # ailes de toile nervurées
+    for s, n in ((1, 'L'), (-1, 'R')):
+        w = 'wing.' + n; root = V((s * .58, -.1, .80)); tips = [V((s * 2.30, -.95, 1.20)), V((s * 2.55, -.30, 1.16)), V((s * 2.35, .35, 1.08)), V((s * 1.75, .85, .98))]
+        for q in tips: m.cyl(root, q, .030, .014, 7, O, 'woodx', w=w)
+        for q, r in zip(tips, tips[1:]): md = root.lerp((q + r) / 2, .86); m.add([root + V((0, 0, .01)), q, md, r], [(0, 1, 2), (0, 2, 3)], CR, 'cloth', w, False)
+        m.beam(root - V((s * .2, 0, 0)), root, .09, .09, OD, 'woodx', w=w)
+    # fanions, lest, ancre, lanterne
+    for y, z in ((-1.55, 1.45), (1.45, 1.42)): m.cyl((0, y, .7), (0, y, z + .35), .018, .014, 6, OD, 'woodz', w=bw); m.grid(lambda u, v, y=y, z=z: V((.03 * math.sin(u * 7), y + .04 + u * .60, z + .32 - v * .26 * (1 - .6 * u) - .06 * u)), 7, 2, BLUE, 'team', bw)
+    for i, y in enumerate((-.9, -.4, .4, .9)):
+        for s in (1, -1): u = (y + 1.75) / 3.3; m.sphere((s * (hull(u)[0] + .06), y + .22, hull(u)[1] + .22), (.08, .09, .12), '#b7a27a', 'cloth', 8, 6, w=bw)
+    m.tube([(.50, -1.0, .55), (.62, -1.05, .10), (.62, -1.05, -.25)], .010, 5, '#4a4d52', 'iron', bw); m.tube([(.50, -1.05, -.22), (.54, -1.05, -.38), (.62, -1.05, -.44), (.70, -1.05, -.38), (.74, -1.05, -.22)], .022, 6, '#4a4d52', 'iron', bw)
+    m.box((0, 1.62, 1.05), (.13, .13, .18), '#ffb347', 'glow', bev=.02, w=bw); m.box((0, 1.62, 1.16), (.17, .17, .04), '#4a4d52', 'iron', w=bw)
+    # pilote
+    m.xf = base; b.head(SKIN, '#5a3a20', .4); b.torso('#6b4a30', 'leather', 1.10); b.skirt('#6b4a30', 'leather', .66, .21, 9); b.belt(1.035, .160); hood(m, BLUE, 'team', b.w('head'))
+    for s in (1, -1): b.arm(s, [(-.03, .068), (.08, .068), (.3, .061), (.5, .056), (.8, .048), (.84, .04)], '#6b4a30', 'leather'); b.fist(s, '#4b3422', 'leather'); b.leg(s, [(.95, .07), (.8, .07), (.62, .064), (.5, .058), (.3, .054), (.1, .04)], '#4f4335', 'cloth'); b.boot(s, cuff=.24)
+    m.xf = M.Identity(4)
+    m.beam((0, 1.05, 1.15), (0, 1.62, 1.30), .05, .05, OD, 'woody', w=bw); m.beam((-.30, 1.0, 1.30), (.30, 1.0, 1.30), .045, .045, OD, 'woodx', w=bw)
+
+    def pose(t, flap, roll=0, pitch=0, off=(0, 0, 0), fl=1.0, P=None):
+        c = V((0, 0, 2.2)); F = T(off) @ T(c) @ R('Y', roll) @ R('X', pitch) @ T(-c); out = {'body': F}
+        for s, n in ((1, 'L'), (-1, 'R')): h = rig.head('wing.' + n); out['wing.' + n] = F @ T(h) @ R('Y', -s * flap) @ R('X', 10 * math.cos(6.283 * t) * min(1, abs(flap) / 10 + .2)) @ T(-h)
+        h = rig.head('rudder'); out['rudder'] = F @ T(h) @ R('Z', 9 * math.sin(6.283 * t)) @ T(-h)
+        h = rig.head('flame'); k = fl * (1 + .16 * math.sin(6.283 * t * 3) + .08 * math.sin(6.283 * t * 5)); out['flame'] = F @ T(h) @ S(1 / max(.4, k) ** .5, 1 / max(.4, k) ** .5, max(.02, k)) @ T(-h)
+        Q = {'hip': (0, 0, -.03), 'footL': (.14, -.08, .085), 'footR': (-.14, .08, .085), 'handL': ((.24, -.20, .98), (.8, .4, -.4)), 'handR': ((-.24, -.20, .98), (-.8, .4, -.4)), 'head': (4, 0, 16 * math.sin(6.283 * t))}
+        Q.update(P or {}); Q['move'] = F; out.update(hu.pose(Q)); return out
+    w = lambda t: math.sin(6.283 * t)
+    rig.clips = [('idle', True, cyc(24, lambda t: pose(t, 6 * w(t), 1.2 * w(t), .8 * math.cos(6.283 * t)))), ('run', True, cyc(24, lambda t: pose(t, 26 * w(t), 1.0 * w(t), 3 + .8 * math.cos(6.283 * t)))),
+                 ('die', False, once(24, lambda t: pose(t * .5, -30 * t, 24 * smooth(0, 1, t), 14 * smooth(0, 1, t), (0, 0, -.5 * smooth(.6, 1, t)), 1.6 * (1 - .9 * t))))]
+    return m, rig
+
+
+ALL = {'worker': worker, 'soldier': soldier, 'archer': archer, 'knight': knight, 'catapult': catapult, 'monk': monk, 'militia': militia, 'airship': airship}

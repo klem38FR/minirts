@@ -54,9 +54,11 @@ export function step(dt = STEP) {
     checkEnd();
   }
 }
+// Seuls de vrais bâtiments maintiennent un camp en vie : ni les ponts, ni les dirigeables, ni aucune unité.
+const holds = (e) => e.isB && e.kind !== 'bridge';
 export function checkEnd() {
-  const p = G.ents.some((e) => !e.dead && e.team === 0 && e.isB),
-    a = G.ents.some((e) => !e.dead && e.team === 1 && e.isB);
+  const p = G.ents.some((e) => !e.dead && e.team === 0 && holds(e)),
+    a = G.ents.some((e) => !e.dead && e.team === 1 && holds(e));
   if (!a || !p) {
     G.state = 'end';
     G.winner = a ? 1 : 0;

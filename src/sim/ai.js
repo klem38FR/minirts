@@ -1,7 +1,7 @@
 // Adversaire : économie, constructions, recherches, défense et vagues d'assaut.
-import { TS, MW, MH, DEF, UPG, CONV } from '../config.js';
+import { TS, MW, MH, DEF, UPG, CONV, MILITIA_MAX } from '../config.js';
 import { G, bmap, tIdx, tileOf } from './state.js';
-import { lvl, costOf, supply, hasBuilt, reqMet, afford, pay, findTree, findMineNear, setOrder, canPlace, mkPlan, convRefusal } from './core.js';
+import { lvl, costOf, supply, hasBuilt, reqMet, afford, pay, findTree, findMineNear, setOrder, canPlace, mkPlan, convRefusal, isAir, militiaOf } from './core.js';
 export function aiTick() {
   const A = G.ai,
     C = G.cfg,
@@ -19,6 +19,16 @@ export function aiTick() {
     if (workers.some((w) => w.order.t === 'build' && w.order.b === b)) continue;
     const w = workers.filter((w) => w.order.t !== 'build' && !w.inside).sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y))[0];
     if (w) setOrder(w, { t: 'build', b });
+  }
+  // Réparations : un paysan par bâtiment entamé, deux chantiers au plus
+  if (G.res[1][0] > 150 && G.res[1][1] > 80) {
+    let n = workers.filter((w) => w.order.rep).length;
+    for (const b of mine) {
+      if (n >= 2) break;
+      if (!b.isB || !b.done || b.hp > b.maxhp * 0.75 || workers.some((w) => w.order.b === b)) continue;
+      const w = workers.filter((w) => w.order.t !== 'build' && !w.inside).sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y))[0];
+      if (w) setOrder(w, { t: 'build', b, rep: true }), n++;
+    }
   }
   const sp = supply(1);
   let saving = false;
@@ -73,7 +83,7 @@ export function aiTick() {
   if (ch && !saving && army.length >= 8 && monks.length < (G.diff === 'facile' ? 1 : 3)) aiTrain(ch, 'monk');
   for (const u of monks) {
     if (u.order.t === 'convert' || convRefusal(u)) continue;
-    const foe = G.ents.find((e) => !e.dead && !e.isB && e.team === 0 && !e.inside && e.kind !== 'worker' && Math.hypot(e.x - u.x, e.y - u.y) < CONV.near * 1.3);
+    const foe = G.ents.find((e) => !e.dead && !e.isB && e.team === 0 && !e.inside && !isAir(e) && e.kind !== 'worker' && Math.hypot(e.x - u.x, e.y - u.y) < CONV.near * 1.3);
     if (foe) setOrder(u, { t: 'convert', tgt: foe, p: 0 });
   }
   // affectation des paysans
@@ -96,7 +106,7 @@ export function aiTick() {
   // défense
   let threat = null;
   for (const e of G.ents) {
-    if (e.dead || e.team !== 0 || e.isB || e.inside) continue;
+    if (e.dead || e.team !== 0 || e.isB || e.inside || isAir(e)) continue;
     for (const b of mine) {
       if (!b.isB) continue;
       if (Math.hypot(e.x - b.x, e.y - b.y) < 11 * TS) {
@@ -112,13 +122,15 @@ export function aiTick() {
       if (u.order.t === 'idle' || (u.order.t === 'amove' && !u.order.tgt && !A.att.has(u.id)) || u.order.guard)
         setOrder(u, { t: 'amove', x: threat.x, y: threat.y });
     }
+  if (threat)
+    for (const b of B('tower')) if (b.done && b.queue.length < 2 && militiaOf(b) < MILITIA_MAX && Math.hypot(b.x - threat.x, b.y - threat.y) < 10 * TS) aiTrain(b, 'militia');
   // vagues
   for (const id of [...A.att]) {
     const u = G.byId.get(id);
     if (!u || u.dead || u.team !== 1) A.att.delete(id);
   }
   if (t >= A.next) {
-    const ready = army.filter((u) => !A.att.has(u.id));
+    const ready = army.filter((u) => !A.att.has(u.id) && !u.until);
     if (ready.length >= A.wave) {
       const tg = playerTarget(ready[0]);
       if (tg) {
@@ -143,7 +155,7 @@ export function playerTarget(u) {
   let best = null,
     bd = 1e9;
   for (const e of G.ents) {
-    if (e.dead || e.team !== 0 || e.inside) continue;
+    if (e.dead || e.team !== 0 || e.inside || isAir(e) || e.kind === 'bridge') continue;
     const d = Math.hypot(e.x - u.x, e.y - u.y) + (e.isB ? 0 : 6 * TS);
     if (d < bd) {
       bd = d;

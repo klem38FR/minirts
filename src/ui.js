@@ -1,7 +1,7 @@
 // Interface : panneau, commandes, messages, menus et réglage des raccourcis.
-import { TEAM, DEF, UPG, BUILDABLE, TIERS } from './config.js';
+import { TEAM, DEF, UPG, BUILDABLE, TIERS, MILITIA_MAX } from './config.js';
 import { G, bus, ME, own } from './sim/state.js';
-import { lvl, upCost, armOf, carryAmt, atkOf, supply, hasBuilt, reqMet, afford, maxHp, convRefusal } from './sim/core.js';
+import { lvl, upCost, armOf, carryAmt, atkOf, supply, missing, reqMet, afford, maxHp, convRefusal, militiaOf } from './sim/core.js';
 import { ownUnits, ownBlds, startTarget, cancelMode, startPlace, confirmPlace, queueAt, unqueue, cancelBuilding, researching, simple } from './sim/commands.js';
 import { keys, keyOf, keyName, ACTIONS, PRESETS, applyPreset, bind, normKey, RESERVED, MODS } from './keys.js';
 import { selectSound } from './audio.js';
@@ -30,6 +30,8 @@ const SVG = {
   ret: '<path d="M20 12H8M12 7l-5 5 5 5M4 4v16"/>',
   upAtk: '<path d="M5 19 16 8M14 4h6v6M3 13l8 8"/>',
   upArm: '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6zM9 10h6M9 14h6"/>',
+  repair: '<path d="M14 4l6 6-3 3-6-6zM12 9 4 17l3 3 8-8"/>',
+  ground: '<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
   heal: '<path d="M12 20s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.4-7 10-7 10zM12 9v6M9 12h6"/>',
   convert: '<path d="M12 3v18M7 8h10M5 20c2-2 4-3 7-3s5 1 7 3"/>',
   upConv: '<path d="M12 3v18M7 8h10M5 20c2-2 4-3 7-3s5 1 7 3"/>',
@@ -80,9 +82,12 @@ function infoHTML() {
     h += `<div class="hp"><i class="${hpCls(f)}" style="width:${Math.max(0, f * 100).toFixed(1)}%"></i><span>${Math.max(0, Math.ceil(e.hp))} / ${e.maxhp}</span></div>`;
     if (!e.isB) {
       const am = armOf(e);
-      h += d.heal
+      h += d.air
+        ? `<p class="st">Sans arme · Armure <b>${am}</b> · Vue <b>${d.sight}</b></p>`
+        : d.heal
         ? `<p class="st">Soin <b>${d.heal}</b> PV/s · Armure <b>${am}</b> · Portée <b>${d.rng}</b></p>`
         : `<p class="st">Attaque <b>${atkOf(e)}</b> · Armure <b>${am}</b> (−${Math.round(100 - 1e4 / (100 + am))} %) · Portée <b>${d.rng < 1 ? 1 : d.rng}</b></p>`;
+      if (e.until) h += `<p class="st">Rentre chez lui dans <b>${Math.max(0, Math.ceil(e.until - G.time))} s</b></p>`;
       if (d.heal && own(e) && lvl(ME, 'upConv')) h += `<p class="st">Conversion : <b>${e.rest > G.time ? `dans ${Math.ceil(e.rest - G.time)} s` : 'prête'}</b></p>`;
       if (d.bonus) h += `<p class="st">+1 d’attaque contre : <b>${DEF[d.bonus].name}</b></p>`;
       if (own(e)) h += `<p class="st">${statusOf(e)}</p>`;
@@ -102,7 +107,7 @@ function infoHTML() {
             ? `<p class="st">Charge : <b>${carryAmt(e, 'g')}</b> or · <b>${carryAmt(e, 'w')}</b> bois</p>`
             : '');
       else if (DEF[e.kind].supply) h += `<p class="st">Ravitaillement fourni : <b>+${DEF[e.kind].supply}</b></p>`;
-      else if (DEF[e.kind].atk) h += `<p class="st">Attaque <b>${atkOf(e)}</b> · Portée <b>${DEF[e.kind].rng}</b></p>`;
+      else if (DEF[e.kind].atk) h += `<p class="st">Attaque <b>${atkOf(e)}</b> · Portée <b>${DEF[e.kind].rng}</b></p>` + (e.kind === 'tower' ? `<p class="st">Miliciens : <b>${militiaOf(e)}/${MILITIA_MAX}</b></p>` : '');
       else h += `<p class="st">${DEF[e.kind].desc}</p>`;
     }
     return h + '</div>';
@@ -133,7 +138,9 @@ function statusOf(u) {
     case 'gather':
       return (o.mine ? 'Récolte de l’or' : o.tree != null ? 'Coupe du bois' : 'Rapporte') + c;
     case 'build':
-      return 'Construit : ' + DEF[o.b.kind].name;
+      return (o.rep ? 'Répare : ' : 'Construit : ') + DEF[o.b.kind].name;
+    case 'ground':
+      return 'Pilonne un point du sol';
     case 'heal':
       return 'Soigne ' + DEF[o.tgt.kind].name.toLowerCase();
     case 'convert':
@@ -157,15 +164,15 @@ function getCmds() {
       const back = () => add('c.back', { svg: 'back', label: 'Retour', fn: () => { G.menu = 'main'; refreshUI(true); } });
       BUILDABLE.forEach((k, i) => {
         const d = DEF[k];
-        if (i === 3) back(); // même disposition que le clavier : E R T Y / F G H / C V B
+        if (i === 7) back(); // même disposition que le clavier : E R T Y / F G H J / C V B
         add('c.' + k, {
-          line: i === 6,
+          line: i === 7,
           img: icon(k),
           label: costTxt(d.cost),
           poor: !afford(ME, d.cost),
           off: !reqMet(ME, k),
           fn: () => startPlace(k, ...hooks.place()),
-          tip: { n: d.name, c: d.cost, d: d.desc, r: d.req },
+          tip: { n: d.name, c: d.cost, d: d.desc, r: missing(ME, k) },
         });
       });
     } else {
@@ -183,7 +190,7 @@ function getCmds() {
         },
         tip: { n: 'Stop', d: 'Annule les ordres en cours.' },
       });
-      add('u.attack', {
+      if (units.some((u) => u.kind !== 'airship')) add('u.attack', {
         svg: 'attack',
         label: 'Attaquer',
         fn: () => startTarget('amove'),
@@ -197,6 +204,7 @@ function getCmds() {
         },
         tip: { n: 'Tenir la position', d: 'Reste sur place et frappe à portée.' },
       });
+      if (units.some((u) => u.kind === 'catapult')) add('u.ground', { svg: 'ground', label: 'Tir au sol', fn: () => startTarget('ground'), tip: { n: 'Tirer au sol', d: 'Force le tir sur un point, sans cible. L’impact blesse amis et ennemis : 100 % au centre, 0 % à une case.' } });
       if (units.some((u) => u.kind === 'monk')) {
         add('u.heal', { svg: 'heal', label: 'Soigner', fn: () => startTarget('heal'), tip: { n: 'Soigner', d: 'Choisissez un allié blessé. Au repos, le moine soigne tout seul.' } });
         if (lvl(ME, 'upConv')) add('u.convert', { svg: 'convert', label: 'Convertir', off: units.every((u) => u.kind !== 'monk' || convRefusal(u)), fn: () => startTarget('convert'), tip: { n: 'Convertir', d: '4 secondes à moins de 6 m. Entre 6 et 12 m la jauge attend, au-delà elle est perdue. Repos de 2 minutes ensuite.' } });
@@ -217,6 +225,7 @@ function getCmds() {
           },
           tip: { n: 'Construire', d: 'Ouvre la liste des bâtiments.' },
         });
+        add('u.repair', { svg: 'repair', label: 'Réparer', fn: () => startTarget('repair'), tip: { n: 'Réparer', d: 'Choisissez un bâtiment abîmé, ou faites un clic droit dessus. Une réparation complète coûte la moitié du prix.' } });
         if (units.some((u) => u.carry))
           add('u.return', {
             svg: 'ret',
@@ -256,8 +265,8 @@ function getCmds() {
             c: u.cost,
             s: u.sup,
             d: u.desc + (u.bonus ? ` +1 d’attaque contre : ${DEF[u.bonus].name}.` : ''),
-            r: u.req,
-            st: u.heal ? `Vie ${maxHp(k, ME)} · Soin ${u.heal} PV/s · Portée ${u.rng}` : `Vie ${maxHp(k, ME)} · Attaque ${u.atk} · Armure ${u.arm} · Portée ${u.rng < 1 ? 1 : u.rng}`,
+            r: missing(ME, k),
+            st: u.air ? `Vie ${maxHp(k, ME)} · Vue ${u.sight} · Vole` : u.heal ? `Vie ${maxHp(k, ME)} · Soin ${u.heal} PV/s · Portée ${u.rng}` : `Vie ${maxHp(k, ME)} · Attaque ${u.atk} · Armure ${u.arm} · Portée ${u.rng < 1 ? 1 : u.rng}`,
           },
         });
       }
@@ -343,6 +352,8 @@ export function refreshUI(force) {
   if (G.mode && G.mode.t === 'place')
     ht = G.lastTouch
       ? 'Glissez ou touchez pour déplacer le bâtiment, puis ✓ Placer'
+      : G.mode.kind === 'bridge'
+      ? 'Clic ou glisser sur l’eau, depuis la rive : poser des travées · Clic droit : terminer'
       : `Clic gauche : placer · ${keyName(keyOf('mod.queue'))} : en placer plusieurs · Clic droit : annuler`;
   else if (G.mode && G.mode.t === 'target')
     ht =
@@ -352,6 +363,8 @@ export function refreshUI(force) {
         gather: 'Choisissez une mine d’or ou un arbre',
         rally: 'Choisissez le point de ralliement',
         heal: 'Choisissez l’allié à soigner',
+        repair: 'Choisissez le bâtiment à réparer',
+        ground: 'Choisissez le point à pilonner',
         convert: 'Choisissez l’unité ennemie à convertir',
       }[G.mode.cmd] + (G.lastTouch ? ' (la mini-carte marche aussi)' : '');
   else if (G.box) ht = 'Sélection au cadre';
@@ -409,7 +422,7 @@ function showTip(c, el) {
   if (T.c) h += `<p class="cost">Or ${T.c[0]}${T.c[1] ? ` · Bois ${T.c[1]}` : ''}${T.s ? ` · Ravitaillement ${T.s}` : ''}</p>`;
   if (T.st) h += `<p>${T.st}</p>`;
   h += `<p>${T.d}</p>`;
-  if (T.r && !hasBuilt(ME, T.r)) h += `<p style="color:var(--bad)">Nécessite : ${DEF[T.r].name}</p>`;
+  if (T.r) h += `<p style="color:var(--bad)">Nécessite : ${T.r}</p>`;
   t.innerHTML = h;
   t.hidden = false;
   const r = el.getBoundingClientRect(),

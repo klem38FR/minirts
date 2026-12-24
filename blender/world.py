@@ -627,6 +627,32 @@ def academy():
     return m
 
 
+BRIDGE_Z = .50      # hauteur du tablier, partagée avec src/render/terrain.js
+
+
+def bridge():
+    """Travée de pont d'une case. Parties 10 à 13 : garde-corps (S, E, N, O) sur l'eau libre ; 14 à 17 : rampes vers la rive."""
+    m = MB(31); Z = BRIDGE_Z; rn = m.rnd
+    for x in (-.72, .72):
+        for y in (-.72, .72): m.cyl((x, y, -1.7), (x, y, Z - .16), .115, .10, 10, OAK_D, 'woodz', var=.1); m.loft([((x, y, Z - .50), .125, .125), ((x, y, Z - .40), .125, .125)], 10, IRON, 'iron', caps=(False, False), smooth=False)
+    for y in (-.72, .72): m.beam((-.98, y, Z - .20), (.98, y, Z - .20), .17, .16, OAK, 'woodx', .02); m.beam((-.70, y, -.55), (.70, y, Z - .28), .08, .08, OAK, 'woodx', up=(0, 1, 0)); m.beam((.70, y, -.55), (-.70, y, Z - .28), .08, .08, OAK, 'woodx', up=(0, 1, 0))
+    for x in (-.72, 0, .72): m.beam((x, -.99, Z - .09), (x, .99, Z - .09), .13, .11, OAK, 'woody', .015)
+    n = 9
+    for i in range(n): x = -1 + (i + .5) * 2 / n; m.box((x, rn.uniform(-.015, .015), Z - .012 + rn.uniform(-.006, .006)), (2 / n - .014, 1.985, .055), OAK_L, 'woody', bev=.010, var=.16)
+    for i in range(n):
+        for y in (-.72, .72): m.sphere((-1 + (i + .5) * 2 / n, y, Z + .018), .014, '#4a4d52', 'iron', 6, 4)
+    for k, a in enumerate((0, 90, 180, 270)):       # S, E, N, O
+        keep = m.xf; m.xf = R('Z', a); m.part = 10 + k
+        for x in (-.90, 0, .90): m.box((x, -.93, Z + .30), (.10, .10, .68), OAK, 'woodz', bev=.015); m.box((x, -.93, Z + .66), (.13, .13, .05), OAK_D, 'woodx', bev=.012)
+        m.beam((-.99, -.93, Z + .56), (.99, -.93, Z + .56), .06, .08, OAK, 'woodx', .01); m.tube([(-.90, -.93, Z + .32), (-.45, -.93, Z + .24), (0, -.93, Z + .32), (.45, -.93, Z + .24), (.90, -.93, Z + .32)], .018, 6, '#c2a56c', 'cloth')
+        m.part = 14 + k; L, dz = 1.35, .46; ang = math.degrees(math.atan2(dz, L)); c = V((0, -1 - L / 2, Z - dz / 2 - .02))
+        for i in range(7): m.box(c + V((0, -L / 2 + (i + .5) * L / 7, -dz / 2 + (i + .5) * dz / 7)), (1.90, L / 7 - .012, .055), OAK_L, 'woodx', R('X', ang), .010, .16)
+        for x in (-.80, .80): m.beam((x, -.98, Z - .10), (x, -1 - L, Z - dz - .12), .12, .12, OAK, 'woody', .015); m.box((x * 1.12, -1.10, Z + .22), (.14, .14, .86), OAK_D, 'woodz', bev=.02); m.sphere((x * 1.12, -1.10, Z + .70), .085, GOLD, 'gold', 10, 7)
+        m.xf = keep
+    m.part = 0
+    return m
+
+
 def nz(p, f, s=0):
     return (math.sin(p.x * f + s) * math.cos(p.y * f * 1.3 + s * 2) + math.sin(p.z * f * 1.1 + p.x * f * .7 + s * 3) + math.cos(p.y * f * .8 - p.z * f + s)) / 3
 
@@ -822,7 +848,7 @@ def rally():
     m = MB(72); flag(m, (0, 0, 0), .95, .62, 2.4); m.sphere((0, 0, .03), (.24, .24, .09), '#8d877a', 'rock', 10, 6); return m
 
 
-BUILD = {'hall': hall, 'farm': farm, 'barracks': barracks, 'depot': depot, 'tower': tower, 'forge': forge, 'workshop': workshop, 'church': church, 'academy': academy, 'mine': mine}
+BUILD = {'hall': hall, 'farm': farm, 'barracks': barracks, 'depot': depot, 'tower': tower, 'forge': forge, 'workshop': workshop, 'church': church, 'academy': academy, 'bridge': bridge, 'mine': mine}
 PROPS = {'scaf2': lambda: scaffold(2), 'scaf3': lambda: scaffold(3), 'scaf4': lambda: scaffold(4), 'rubble': rubble, 'stump': stump, 'rockA': lambda: rock(3, .5), 'rockB': lambda: rock(8, .3), 'bush': lambda: bush(5),
          'arrow': arrow, 'fireArrow': fire_arrow, 'boulder': boulder, 'rally': rally, 'grass': lambda: blade_tuft(80), 'grassB': lambda: blade_tuft(81, 11, .5, .15, ('#55722a', '#b3a852')), 'poppy': lambda: blade_tuft(82, 7, .36, .2, flower='#c8322a'), 'bleuet': lambda: blade_tuft(83, 7, .36, .2, flower='#4a68d8')}
 TREES = {'oak': 90, 'beech': 91, 'pine': 92, 'birch': 93}

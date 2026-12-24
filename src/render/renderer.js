@@ -1,20 +1,20 @@
 // Moteur de rendu : instanciation, squelettes cuits, niveaux de détail, ombres, particules.
 import { MW, MH, NT, TS, DEF, TREE, WATER, GRASS } from '../config.js';
-import { G, terrain, bmap, stump, vis, expl, tIdx, ME, own, foe } from '../sim/state.js';
+import { G, terrain, bmap, deck, stump, vis, expl, tIdx, ME, own, foe } from '../sim/state.js';
 import { seeEnt, seenBy, lvl } from '../sim/core.js';
 import { pendingBuilds } from '../sim/commands.js';
 import { program, M4, norm, cross } from './gl.js';
 import * as SH from './shaders.js';
 import { cam, project } from './camera.js';
-import { createTerrain, groundH } from './terrain.js';
+import { createTerrain, groundH, walkH, standH, ALT } from './terrain.js';
 
 const FL = 16, MAXI = 9000;
 const SUN = norm([-0.6, 0.78, 0.44]);
 const HAZE = [0.6, 0.69, 0.76];
 const TREES = ['oak', 'beech', 'pine', 'birch'];
-export const BH = { hall: 14, farm: 4.2, barracks: 7, depot: 4.6, tower: 10.8, forge: 6.6, workshop: 6, church: 12.1, academy: 8.4, mine: 3.9 };
+export const BH = { hall: 14, farm: 4.2, barracks: 7, depot: 4.6, tower: 10.8, forge: 6.6, workshop: 6, church: 12.1, academy: 8.4, bridge: 1.3, mine: 3.9 };
 // Distance parcourue par cycle d'animation (m) : les pieds ne glissent pas.
-const STRIDE = { worker: 1.9, soldier: 1.9, archer: 1.9, knight: 3.0, catapult: 2.262, monk: 1.35 };
+const STRIDE = { worker: 1.9, soldier: 1.9, archer: 1.9, knight: 3.0, catapult: 2.262, monk: 1.35, militia: 1.9, airship: 5.2 };
 const h1 = (n) => { let t = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d); t = Math.imul(t ^ (t >>> 12), 0x297a2d39); return ((t ^ (t >>> 15)) >>> 0) / 4294967296; };
 const emblem = (team) => (team === 1 ? 1 << 9 : 1 << 8);
 // Équipement de la Forge : parties du modèle découvertes à chaque niveau (voir blender/chars.py) et teinte passée au nuanceur.
@@ -26,6 +26,16 @@ export function gearOf(kind, arm, wep) {
   for (const [b, t] of [[15, 1], [16, 2], [17, 4], [18, 5]]) if (wep >= t) m |= 1 << b;
   if (kind === 'knight') m |= 1 << (arm >= 2 ? 19 : 20);
   return [m, 10 * (arm + 8 * wep)];
+}
+// Travée de pont : garde-corps du côté de l'eau libre, rampe du côté de la terre (parties 10 à 17 du modèle).
+function spanMask(tx, ty) {
+  let m = 0;
+  [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([a, b], k) => {
+    const i = tIdx(Math.max(0, Math.min(MW - 1, tx + a)), Math.max(0, Math.min(MH - 1, ty + b))), o = G.byId.get(bmap[i]);
+    if (deck[i] || o?.kind === 'bridge' || G.plans.some((p) => p.kind === 'bridge' && p.team === ME && p.tx === tx + a && p.ty === ty + b)) return;
+    m |= 1 << (terrain[i] === GRASS && !o ? 14 + k : 10 + k);
+  });
+  return m;
 }
 const gear = (kind, team) => gearOf(kind, lvl(team, 'upArm'), lvl(team, 'upAtk'));
 
@@ -190,6 +200,8 @@ export function createRenderer(canvas, pack) {
     else if (t === 'collapse') { for (let i = 0; i < e.w * 14; i++) dust(x + rnd(e.w * 0.8), z + rnd(e.w * 0.8), 1, 1.4); for (let i = 0; i < 24; i++) spawn(1, x + rnd(e.w * 0.7), y + 1, z + rnd(e.w * 0.7), rnd(1), 1.5 + Math.random() * 2, rnd(1), 0.9, 0.5, 0.1, 1, 0.45, 0.12, 0.8); }
     else if (t === 'fire') { const s = e.w * 0.7, a = x + rnd(s), b = z + rnd(s), h = y + BH[e.kind] * (0.35 + Math.random() * 0.25); spawn(1, a, h, b, rnd(0.2), 1.3, rnd(0.2), 0.8, 0.45, 0.08, 1, 0.42, 0.1, 0.85); spawn(0, a, h + 0.5, b, 0.4 + rnd(0.2), 1.1, rnd(0.2), 2.6, 0.4, 1.5, 0.12, 0.11, 0.1, 0.5); }
     else if (t === 'smoke') { const c = { forge: [1.95, 6.4, -1.8], hall: [2.7, 7.4, -1.9], barracks: [1.9, 6.7, -1.95] }[e.kind]; if (c) spawn(0, x + c[0] + rnd(0.15), y + c[1], z + c[2] + rnd(0.15), 0.35, 0.9, rnd(0.12), 4, 0.22, 1.25, 0.55, 0.53, 0.5, 0.34); }
+    else if (t === 'splash') for (let i = 0; i < 40; i++) { const k = i % 3; spawn(k ? 0 : 2, x + rnd(0.9), 0, z + rnd(0.9), rnd(1.8), 1.5 + Math.random() * 3, rnd(1.8), 0.9, k ? 0.25 : 0.06, k ? 0.8 : 0.05, k ? 0.75 : 0.5, k ? 0.85 : 0.36, k ? 0.9 : 0.22, k ? 0.45 : 1, 9); }
+    else if (t === 'burst') for (let i = 0; i < 18; i++) spawn(i % 2 ? 0 : 2, x + rnd(0.6), ALT + 2 + rnd(0.6), z + rnd(0.6), rnd(3), rnd(2.5), rnd(3), 0.9, i % 2 ? 0.4 : 0.07, i % 2 ? 1.3 : 0.05, 0.5, 0.44, 0.36, i % 2 ? 0.5 : 1, i % 2 ? 0 : 9);
     else if (t === 'heal') for (let i = 0; i < 5; i++) spawn(1, x + rnd(0.45), y + 0.3 + Math.random(), z + rnd(0.45), rnd(0.12), 0.9 + Math.random() * 0.5, rnd(0.12), 0.9, 0.10, 0.03, 1, 0.80, 0.30, 0.9);
     else if (t === 'conv') for (let i = 0; i < 6; i++) { const a = Math.random() * 6.28; spawn(1, x + Math.cos(a) * 0.9, y + 0.2 + Math.random() * 1.4, z + Math.sin(a) * 0.9, -Math.cos(a) * 0.9, 0.5, -Math.sin(a) * 0.9, 0.9, 0.13, 0.04, 0.62, 0.30, 1, 0.9); }
     else if (t === 'defect') for (let i = 0; i < 34; i++) { const a = Math.random() * 6.28, v = 1 + Math.random() * 1.8; spawn(1, x, y + 1, z, Math.cos(a) * v, 1 + Math.random() * 2, Math.sin(a) * v, 1.1, 0.16, 0.04, i % 2 ? 1 : 0.75, i % 2 ? 0.86 : 0.5, i % 2 ? 0.45 : 1, 1, 2); }
@@ -200,6 +212,7 @@ export function createRenderer(canvas, pack) {
   const variant = (e) => {
     const r = h1(e.id * 31 + 7); let m = emblem(e.team);
     if (e.kind === 'worker') m |= r < 0.5 ? 1 << 5 : r < 0.75 ? 1 << 6 : 0;
+    if (e.kind === 'militia') m |= r < 0.6 ? 1 << 5 : 1 << 6;
     if (e.kind === 'soldier') m |= r < 0.6 ? 1 << 5 : 1 << 6;
     if (e.kind === 'archer') m |= r < 0.55 || lvl(e.team, 'upArm') >= 2 ? 1 << 5 : 1 << 6; // le chapeau à plume laisse place au casque
     if (h1(e.id * 17 + 5) < 0.55) m |= 1 << 7;
@@ -281,34 +294,34 @@ export function createRenderer(canvas, pack) {
     for (const e of G.ents) {
       if (e.dead || e.inside) continue;
       if (e.isB) {
-        const x = e.x / 16, z = e.y / 16, y = groundH(x, z), H = BH[e.kind];
+        const x = e.x / 16, z = e.y / 16, y = standH(e, x, z), H = BH[e.kind];
         if (foe(e) && !seenBy(e)) continue;
         if (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)]) continue;
         if (!inV(x, y + H / 2, z, H * 0.5 + e.w)) continue;
-        const l = (ppmAt(x, y + 2, z) > 46 * lodK ? 0 : 1) + up, m = emblem(e.team), full = e.done || e.kind === 'mine';
+        const l = (ppmAt(x, y + 2, z) > 46 * lodK ? 0 : 1) + up, m = e.kind === 'bridge' ? spanMask(e.tx, e.ty) : emblem(e.team), full = e.done || e.kind === 'mine';
         push(e.kind, l, false, x, y, z, 0, 1, e.team, m, h1(e.id), 0, 0, 0, e.flash * 8, 0, 0, full ? 1e4 : 0.05 + H * e.prog, 1);
-        if (!full) push('scaf' + e.w, l, false, x, y, z, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
+        if (!full && e.w > 1) push('scaf' + e.w, l, false, x, y, z, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
         continue;
       }
       if (foe(e) && !seeEnt(e)) continue;
-      const x = (e.px + (e.x - e.px) * al) / 16, z = (e.py + (e.y - e.py) * al) / 16, y = groundH(x, z);
-      if (!inV(x, y + 1, z, 2.6)) { continue; }
+      const x = (e.px + (e.x - e.px) * al) / 16, z = (e.py + (e.y - e.py) * al) / 16, air = DEF[e.kind].air, y = standH(e, x, z) + (air ? 0.35 * Math.sin(time * 0.9 + e.id) : 0);
+      if (!inV(x, y + (air ? 2.5 : 1), z, air ? 6 : 2.6)) { continue; }
       const a = shadowPass ? A.get(e.id) || unitPose(e, 0, al) : unitPose(e, dt, al), p = ppmAt(x, y + 1, z);
       const l = (p > 95 * lodK ? 0 : p > 15 * lodK ? 1 : 2) + up;
       push(e.kind, l, true, x, y, z, a.yaw, 1.04 + h1(e.id * 3) * 0.06, e.team, a.m, h1(e.id * 11), a.row, a.r1, a.fr, Math.min(9, e.flash * 8) + a.tier, a.prev, a.bl, 1e4, 1);
     }
     for (const d of G.decals) {
-      const x = d.x / 16, z = d.y / 16, y = groundH(x, z);
-      if (!inV(x, y + 1, z, 5) || (!vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)] && !expl[tIdx((d.x / TS) | 0, (d.y / TS) | 0)])) continue;
+      const x = d.x / 16, z = d.y / 16, fall = d.k === 'corpse' && DEF[d.kind].air ? ALT * Math.max(0, 1 - ((G.time - d.at) / 1.15) ** 2) : 0, y = Math.max(-0.2, walkH(x, z)) + fall;
+      if (!inV(x, y + 1, z, 8) || (!vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)] && !expl[tIdx((d.x / TS) | 0, (d.y / TS) | 0)])) continue;
       if (d.k === 'rubble') { push('rubble', up, false, x, y - Math.max(0, 1 - d.t / 5) * 0.8, z, h1(d.id) * 6, d.w / 3, d.team, 0, h1(d.id), 0, 0, 0, 0, 0, 0, 1e4, 1); continue; }
       if (d.team !== ME && !vis[tIdx((d.x / TS) | 0, (d.y / TS) | 0)]) continue;
-      const C = meta.rigs[d.kind].clips.die, f = Math.min(C.n - 1.001, ((G.time - d.at) / 0.95) * C.n), r = C.f + (f | 0);
+      const C = meta.rigs[d.kind].clips.die, f = Math.min(C.n - 1.001, ((G.time - d.at) / (DEF[d.kind].air ? 1.4 : 0.95)) * C.n), r = C.f + (f | 0);
       const g = gear(d.kind, d.team);
       push(d.kind, ppmAt(x, y, z) > 95 * lodK ? 0 : 1, true, x, y - Math.max(0, 1 - d.t / 3) * 0.5, z, Math.PI / 2 - d.dir, 1.06, d.team, variant({ id: d.id, kind: d.kind, team: d.team }) | g[0], h1(d.id * 11), r, r + 1, f % 1, g[1], 0, 0, 1e4, 1);
     }
     for (const p of G.proj) {
       const f = Math.min(1, (p.t + al / 30) / p.T), sx = p.sx / 16, sz = p.sy / 16, tx = p.tx / 16, tz = p.ty / 16, src = p.att, stone = p.k === 'stone';
-      const h0 = src && src.isB ? 7 : stone ? 2.2 : 1.5, h1_ = p.tgt && p.tgt.isB ? 1.6 : 1.1, D = Math.hypot(tx - sx, tz - sz), arc = stone ? Math.min(6.5, D * 0.42) : Math.min(1.1, D * 0.06);
+      const h0 = src && src.isB ? 7 : stone ? 2.2 : 1.5, h1_ = p.air ? ALT + 1.6 : p.tgt && p.tgt.low ? 0.2 : p.tgt && p.tgt.isB ? 1.6 : 1.1, D = Math.hypot(tx - sx, tz - sz), arc = stone ? Math.min(6.5, D * 0.42) : Math.min(1.1, D * 0.06);
       const x = sx + (tx - sx) * f, z = sz + (tz - sz) * f, y = groundH(x, z) + h0 + (h1_ - h0) * f + Math.sin(f * Math.PI) * arc;
       const pitch = -Math.atan2(h1_ - h0 + Math.cos(f * Math.PI) * Math.PI * arc, D), yaw = Math.atan2(tx - sx, tz - sz);
       if (p.fire && !shadowPass) { if (Math.random() < 0.7 && !G.paused) spawn(1, x, y, z, rnd(0.2), 0.4, rnd(0.2), 0.45, stone ? 0.42 : 0.17, 0.04, 1, 0.45, 0.1, 0.8); if (stone && Math.random() < 0.4) spawn(0, x, y, z, 0.2, 0.5, rnd(0.2), 1.1, 0.25, 0.7, 0.14, 0.13, 0.12, 0.4); }
@@ -337,13 +350,13 @@ export function createRenderer(canvas, pack) {
       if (e.dead || e.inside) continue;
       const c = own(e) ? GOOD : foe(e) ? BAD : OR;
       if (e.isB) dec(1, e.x, e.y, e.w + 0.25, e.h + 0.25, c, 1);
-      else dec(0, e.px + (e.x - e.px) * al, e.py + (e.y - e.py) * al, e.r / 16 + (e.kind === 'knight' || e.kind === 'catapult' ? 0.65 : 0.12), e.r / 16 + (e.kind === 'knight' || e.kind === 'catapult' ? 0.65 : 0.12), c, 1);
+      else { const X = e.px + (e.x - e.px) * al, Y = e.py + (e.y - e.py) * al, r = e.r / 16 + (e.kind === 'knight' || e.kind === 'catapult' ? 0.65 : e.kind === 'airship' ? 1.6 : 0.12); dec(0, X, Y, r, r, c, 1, 0, DEF[e.kind].air ? ALT - 0.3 : Math.max(0, walkH(X / 16, Y / 16) - Math.max(-0.22, groundH(X / 16, Y / 16)))); }
       if (own(e) && !e.isB && e.oq.length) { let x = e.x, y = e.y; for (const o of [e.order, ...e.oq]) { const q = ordPt(o); if (!q) continue; const k = rgb(q[2]); dots(x, y, q[0], q[1], k); dec(0, q[0], q[1], 0.28, 0.28, k, 1); x = q[0]; y = q[1]; } }
       if (own(e) && e.isB && e.rally) dots(e.x, e.y, e.rally.x, e.rally.y, OR);
     }
     for (const m of G.marks) dec(0, m.x, m.y, 0.3 + m.t * 1.5, 0.3 + m.t * 1.5, rgb(m.c), Math.min(1, m.t / 0.4));
     const M = G.mode;
-    if (M && M.t === 'place') { const d = DEF[M.kind]; for (let y = M.ty; y < M.ty + d.h; y++) for (let x = M.tx; x < M.tx + d.w; x++) { const ok = x > 0 && y > 0 && x < MW - 1 && y < MH - 1 && terrain[tIdx(x, y)] === GRASS && !bmap[tIdx(x, y)] && expl[tIdx(x, y)]; dec(2, (x + 0.5) * TS, (y + 0.5) * TS, 0.97, 0.97, ok ? GOOD : BAD, 0.75, 0, 0.06); } }
+    if (M && M.t === 'place') { const d = DEF[M.kind]; for (let y = M.ty; y < M.ty + d.h; y++) for (let x = M.tx; x < M.tx + d.w; x++) { const br = M.kind === 'bridge', ok = br ? M.ok : x > 0 && y > 0 && x < MW - 1 && y < MH - 1 && terrain[tIdx(x, y)] === GRASS && !bmap[tIdx(x, y)] && expl[tIdx(x, y)]; dec(2, (x + 0.5) * TS, (y + 0.5) * TS, 0.97, 0.97, ok ? GOOD : BAD, 0.75, 0, br ? 0.35 : 0.06); } }
     return dd.length / FL;
   }
 
@@ -438,7 +451,7 @@ export function createRenderer(canvas, pack) {
     if (M && M.t === 'place') gh.push([M.kind, M.tx, M.ty, M.ok ? 1 : 2]);
     for (const [k, tx, ty, s] of gh) {
       const d = DEF[k], x = (tx + d.w / 2) * 2, z = (ty + d.h / 2) * 2;
-      colLists(); push(k, 1, false, x, groundH(x, z) + 0.03, z, 0, 1, ME, emblem(ME), 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
+      colLists(); push(k, 1, false, x, k === 'bridge' ? 0 : groundH(x, z) + 0.03, z, 0, 1, ME, k === 'bridge' ? spanMask(tx, ty) : emblem(ME), 0, 0, 0, 0, 0, 0, 0, 1e4, 1);
       gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
       drawLists(lists, P.obj, P.skin, (p) => { gl.uniform4f(p.u.uTint, ...(s === 2 ? [0.7, 0.06, 0.03, 0.5] : [0.25, 0.42, 0.75, 0.22])); gl.uniform1f(p.u.uAlpha, s ? 0.72 : 0.42); });
     }
@@ -459,13 +472,13 @@ export function createRenderer(canvas, pack) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb2); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t2, 0);
     const keep = { ...cam }, kf = fogOn, ks = shOn; fogOn = 0; shOn = 0;
     const c2 = document.createElement('canvas'); c2.width = c2.height = N; const g2 = c2.getContext('2d'), px = new Uint8Array(N * N * 4);
-    const VIEW = { worker: [1.5, 0.72], soldier: [1.52, 0.8], archer: [1.52, 0.78], knight: [1.75, 1.5], catapult: [0.9, 2.5], monk: [1.5, 0.95] };
+    const VIEW = { worker: [1.5, 0.72], soldier: [1.52, 0.8], archer: [1.52, 0.78], knight: [1.75, 1.5], catapult: [0.9, 2.5], monk: [1.5, 0.95], militia: [1.5, 0.8], airship: [2.6, 7.6] };
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     for (const kind of Object.keys(DEF)) for (const team of kind === 'mine' ? [2] : [0, 1]) {
       const B = DEF[kind].B, h = B ? BH[kind] : 0, [cy, sz] = B ? [h * 0.46, Math.max(h * 1.04, DEF[kind].w * 2 * 1.28)] : VIEW[kind];
       const yaw = B ? -0.62 : 0.5, pit = B ? 0.5 : 0.1, D = sz / 2 / Math.tan(0.22), dir = [Math.sin(yaw) * Math.cos(pit), Math.sin(pit), Math.cos(yaw) * Math.cos(pit)];
       cam.eye = [dir[0] * D, cy + dir[1] * D, dir[2] * D]; cam.vp = M4.mul(M4.persp(0.44, 1, 0.2, D * 3 + 20), M4.look(cam.eye, dir, [0, 1, 0])); cam.ground = 0;
-      lists.clear(); const mk = emblem(team) | (kind === 'catapult' ? 2 : 0) | (kind === 'worker' ? 1 << 5 : kind === 'soldier' ? (1 << 5) | (1 << 7) : kind === 'archer' ? 1 << 5 : kind === 'monk' ? 1 << 7 : 0) | gearOf(kind, 2, 2)[0], C = B ? null : meta.rigs[kind].clips.idle;
+      lists.clear(); const mk = (kind === 'bridge' ? (1 << 11) | (1 << 13) | (1 << 14) : 0) | emblem(team) | (kind === 'catapult' ? 2 : 0) | (kind === 'worker' ? 1 << 5 : kind === 'militia' ? 1 << 5 : kind === 'soldier' ? (1 << 5) | (1 << 7) : kind === 'archer' ? 1 << 5 : kind === 'monk' ? 1 << 7 : 0) | gearOf(kind, 2, 2)[0], C = B ? null : meta.rigs[kind].clips.idle;
       push(kind, 0, !B, 0, 0, 0, 0, 1, team, mk, 0.3, B ? 0 : C.f, B ? 0 : C.f, 0, gearOf(kind, 2, 2)[1], 0, 0, 1e4, 1);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, N, N); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, inst); drawLists(lists, P.obj, P.skin);
@@ -488,8 +501,8 @@ export function createRenderer(canvas, pack) {
     worldReady() {
       // Le soleil est dans le dos de chaque joueur : aucun camp ne voit que des façades à l'ombre.
       const s = ME ? -1 : 1; SUN[0] = -Math.abs(SUN[0]) * s; SUN[2] = Math.abs(SUN[2]) * s;
-      T.build(); for (const e of G.ents) if (e.isB) T.flatten(e); scatter(); A.clear(); parts.length = 0; gx = 1e9; for (let i = 0; i < NT; i++) { fogV[i * 2] = vis[i] ? 255 : 0; fogV[i * 2 + 1] = expl[i] ? 255 : 0; } },
-    built(b) { T.flatten(b); gx = 1e9; for (const p of props) p.y = groundH(p.x, p.z); for (const t of trees) if (t.i < NT) t.y = groundH(t.x, t.z) - 0.05; },
+      T.build(); for (const e of G.ents) if (e.isB && e.kind !== 'bridge') T.flatten(e); scatter(); A.clear(); parts.length = 0; gx = 1e9; for (let i = 0; i < NT; i++) { fogV[i * 2] = vis[i] ? 255 : 0; fogV[i * 2 + 1] = expl[i] ? 255 : 0; } },
+    built(b) { if (b.kind === 'bridge') return; T.flatten(b); gx = 1e9; for (const p of props) p.y = groundH(p.x, p.z); for (const t of trees) if (t.i < NT) t.y = groundH(t.x, t.z) - 0.05; },
     treeCut(i) { T.treeCut(i); gx = 1e9; },
     resize(w, h) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } },
   };

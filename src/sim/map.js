@@ -1,6 +1,6 @@
 // Génération procédurale de la carte, symétrique par rotation de 180°.
 import { MW, MH, NT, GRASS, WATER, TREE } from '../config.js';
-import { terrain, wood, bmap, stump, tIdx } from './state.js';
+import { terrain, wood, bmap, stump, deck, tIdx } from './state.js';
 export let gnoise = () => 0.5;
 export function mulberry(a) {
   return function () {
@@ -50,6 +50,7 @@ export function genMap(seed) {
   wood.fill(0);
   bmap.fill(0);
   stump.fill(0);
+  deck.fill(0);
   for (let y = 0; y < MH; y++)
     for (let x = 0; x < MW; x++) {
       const u = x / MW,

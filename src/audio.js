@@ -1,6 +1,6 @@
 // Sons synthétisés (WebAudio), sans fichier externe.
-// Trois occasions seulement de faire du bruit : une sélection, un ordre au clic droit, l'alerte d'attaque.
-// Tout le reste est laissé à la musique (music.js).
+// Trois occasions de faire du bruit : une sélection, un ordre au clic droit, l'alerte d'attaque.
+// S’y ajoute le souffle d’une conversion en cours. Tout le reste est laissé à la musique (music.js).
 import { startMusic, musicBus } from './music.js';
 
 let c = null, master, busFx, noise, T = 0, O = null, live = 0;
@@ -79,7 +79,9 @@ const quill = (t, v = 1) => { for (let i = 0; i < 6; i++) N(t + i * 0.055, 0.03,
 const wood = (t, v = 1) => { P(t, 0.08, R(230, 290), 160, 0.24 * v); N(t, 0.03, 950, 4, 0.24 * v); };
 const breath = (t, v = 1, inn = false) => N(t, 0.24, inn ? 1500 : 950, 1.1, 0.10 * v, { a: 0.08, f2: inn ? 2300 : 600 });
 const chant = (t, notes, d, v = 0.12) => notes.forEach((f, i) => { V(t + i * d * 0.8, d, f, f, i % 2 ? 'o' : 'a', 'o', v, 0.05); V(t + i * d * 0.8, d, f * 1.5, f * 1.5, 'u', 'o', v * 0.45, 0.05); });
-const VP = { monk: 104, worker: 128, soldier: 102, archer: 150, knight: 88, catapult: 112 };
+/** Souffle : le vent se lève un peu plus haut à chaque palier. */
+const whoosh = (t, v = 1, k = 1) => { const f = 260 + k * 110; N(t, 0.30, f, 1.1, 0.55 * v, { a: 0.16, f2: f * 5 }); N(t + 0.10, 0.34, f * 3, 0.8, 0.22 * v, { a: 0.10, f2: f * 1.2 }); P(t, 0.36, 90 + k * 14, 200 + k * 30, 0.10 * v, { a: 0.12 }); };
+const VP = { militia: 122, airship: 135, monk: 104, worker: 128, soldier: 102, archer: 150, knight: 88, catapult: 112 };
 const say = (t, k, a, b, d, bend_ = 1, v = 0.2) => V(t, d, (VP[k] || 115), (VP[k] || 115) * bend_, a, b, v);
 
 // ---- répertoire ----
@@ -97,6 +99,9 @@ const SEL = {
   tower: () => { horn(0, 196, 0.34, 0.8); N(0.1, 0.6, 700, 0.6, 0.05, { a: 0.2 }); },
   forge: () => { bellows(0); anvil(0.2); anvil(0.4, 0.55); fire(0.3, 0.7); },
   workshop: () => { saw(0); saw(0.24, 1, false); hammer(0.5); hammer(0.64, 0.8); },
+  militia: () => { boot(0, 0.8); wood(0.03, 0.8); say(0.08, 'militia', pick(['o', 'a']), 'eu', 0.17, 1.15); },
+  airship: () => { fire(0, 1.6); N(0, 0.55, 300, 0.7, 0.20, { a: 0.14, f2: 700 }); creak(0.2, 0.7, 0.3); cloth(0.35, 1.6); },
+  bridge: () => { wood(0); wood(0.12, 0.8); N(0.1, 0.7, 700, 0.9, 0.12, { a: 0.2, f2: 420 }); },
   monk: () => { cloth(0); chant(0.04, [110, 123.5], 0.34); bell(0.1, 784, 0.25, 0.9); },
   church: () => { bell(0, 262, 1.1, 2.2); bell(0.55, 330, 0.8, 1.8); chant(0.3, [131, 147, 131], 0.42, 0.07); },
   academy: () => { parchment(0, 1.2); quill(0.24); pluck(0.5, 587, 0.6); pluck(0.6, 880, 0.5); },
@@ -107,7 +112,7 @@ const SEL = {
 };
 /** Ordres : ce qui a été demandé, dans la voix et l'équipement de l'unité. */
 const ORD = {
-  move: (k) => (k === 'monk' ? (say(0, k, 'o', 'a', 0.2, 1.05, 0.15), [0.14, 0.32].forEach((t) => boot(t, 0.4)), cloth(0.1)) : k === 'knight' ? (say(0, k, 'u', 'eu', 0.16, 1.2, 0.17), [0.1, 0.19, 0.25, 0.4, 0.49, 0.55].forEach((t) => hoof(t, 0.7))) : k === 'catapult' ? (creak(0, 0.8, 0.45), N(0, 0.5, 130, 0.8, 0.3, { a: 0.1, type: 'lowpass' })) : (say(0, k, pick(['u', 'o']), pick(['i', 'e', 'a']), 0.17, R(0.95, 1.2)), [0.12, 0.25, 0.38].forEach((t, i) => boot(t, 0.8 - i * 0.2)), k === 'soldier' ? mail(0.16, 0.8) : cloth(0.12))),
+  move: (k) => (k === 'airship' ? (cloth(0, 2), cloth(0.22, 2), fire(0.05, 1.4), creak(0.3, 0.6, 0.25)) : k === 'monk' ? (say(0, k, 'o', 'a', 0.2, 1.05, 0.15), [0.14, 0.32].forEach((t) => boot(t, 0.4)), cloth(0.1)) : k === 'knight' ? (say(0, k, 'u', 'eu', 0.16, 1.2, 0.17), [0.1, 0.19, 0.25, 0.4, 0.49, 0.55].forEach((t) => hoof(t, 0.7))) : k === 'catapult' ? (creak(0, 0.8, 0.45), N(0, 0.5, 130, 0.8, 0.3, { a: 0.1, type: 'lowpass' })) : (say(0, k, pick(['u', 'o']), pick(['i', 'e', 'a']), 0.17, R(0.95, 1.2)), [0.12, 0.25, 0.38].forEach((t, i) => boot(t, 0.8 - i * 0.2)), k === 'soldier' ? mail(0.16, 0.8) : cloth(0.12))),
   heal: () => { chant(0, [147, 165, 196], 0.24, 0.13); bell(0.35, 1047, 0.3, 0.9); },
   convert: () => { chant(0, [98, 104, 98], 0.36, 0.17); bell(0.1, 196, 0.8, 1.8); N(0.2, 0.9, 900, 3, 0.05, { a: 0.4, f2: 2600 }); },
   attack: (k) => (k === 'monk' ? chant(0, [131, 147], 0.3, 0.14) : k === 'archer' ? (bend(0), say(0.05, k, 'a', 'e', 0.18, 1.3, 0.22), quiver(0.2, 0.6)) : k === 'knight' ? (neigh(0, 0.9), draw(0.1)) : k === 'catapult' ? (ratchet(0, 1, 7), creak(0.3)) : k === 'worker' ? (say(0, k, 'e', 'a', 0.24, 1.35, 0.24), N(0.12, 0.14, 900, 1, 0.14, { f2: 2400, a: 0.04 })) : (draw(0), say(0.12, k, 'a', 'a', 0.3, 1.35, 0.27))),
@@ -119,7 +124,7 @@ const ORD = {
 };
 /** Alerte : sonnée de cor, trois notes montantes. */
 const ALERT = () => { horn(0, 220, 0.2, 1.5); horn(0.24, 220, 0.2, 1.5); horn(0.48, 294, 0.42, 1.5); };
-export const REPERTOIRE = { SEL, ORD, UI: { alert: ALERT } };
+export const REPERTOIRE = { SEL, ORD, UI: { alert: ALERT, conv1: () => whoosh(0, 1, 1), conv5: () => whoosh(0, 1, 5) } };
 
 // ---- lecture ----
 function play(f, arg, node, gap, id) {
@@ -131,6 +136,11 @@ function play(f, arg, node, gap, id) {
   O = node || busFx; T = now + 0.004;
   try { f(arg); } catch { /* un son raté ne doit jamais arrêter le jeu */ }
 }
+/** Son situé dans le monde : d, distance à la vue (0 au centre, 1 au bord). Seule la conversion en émet. */
+export function hear(name, d, k) {
+  const v = 1 / (1 + (d * 1.5) ** 2);
+  if (name === 'conv' && v > 0.05) play((g) => whoosh(0, g, k), v, null, 0.05, 'conv');
+}
 export function sfx(name, kind) {
   if (name === 'alert') play(ALERT, null, null, 0.5, 'alert');
   else if (name.startsWith('o.') && ORD[name.slice(2)]) play(ORD[name.slice(2)], kind, null, 0.09, 'ordre');
@@ -138,7 +148,7 @@ export function sfx(name, kind) {
 /** Son de sélection : une unité, une troupe ou un bâtiment. */
 export function selectSound(sel) {
   if (!sel.length) return;
-  const e = sel[0], m = sel.filter((x) => !x.isB && x.kind !== 'worker' && x.kind !== 'monk');
+  const e = sel[0], m = sel.filter((x) => !x.isB && x.kind !== 'worker' && x.kind !== 'monk' && x.kind !== 'airship');
   const k = e.isB ? (e.done || e.kind === 'mine' ? e.kind : 'site') : sel.length === 1 ? e.kind : m.length > 3 ? 'army' : m.length ? m[0].kind : sel.every((x) => x.kind === 'monk') ? 'monk' : 'crowd';
   play(SEL[k], null, null, 0.08, 'sel');
 }

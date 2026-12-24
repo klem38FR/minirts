@@ -5,12 +5,13 @@ export function setG(g) {
   G = g;
 }
 // Le jeu branche ici l'interface, le son et les effets 3D.
-// msg(texte, style, camp) · sfx(nom, type) son du joueur local · alert(camp, x, y, premier)
-export const bus = { msg() {}, sfx() {}, ui() {}, fx() {}, tree() {}, built() {}, decal() {}, alert() {}, send() {}, act() {}, end() {} };
+// msg(texte, style, camp) · sfx(nom, type) son du joueur local · alert(camp, x, y, premier) · cue(nom, x, y, rang) son situé
+export const bus = { msg() {}, sfx() {}, cue() {}, ui() {}, fx() {}, tree() {}, built() {}, decal() {}, alert() {}, send() {}, act() {}, end() {} };
 export const terrain = new Uint8Array(NT),
   wood = new Uint16Array(NT),
   bmap = new Int32Array(NT),
-  stump = new Uint8Array(NT);
+  stump = new Uint8Array(NT),
+  deck = new Uint8Array(NT); // ponts achevés : l'eau y devient praticable
 // Visibilité par camp. vis et expl désignent celles du joueur local (ME).
 export const VIS = [new Uint8Array(NT), new Uint8Array(NT)],
   EXPL = [new Uint8Array(NT), new Uint8Array(NT)];

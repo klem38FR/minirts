@@ -1,7 +1,7 @@
 // Recherche de chemin A*, lissage et déplacement.
 import { MW, MH, NT, TS, GRASS } from '../config.js';
-import { terrain, bmap, clamp, tileOf } from './state.js';
-export const passable = (x, y) => x >= 0 && y >= 0 && x < MW && y < MH && terrain[y * MW + x] === GRASS && bmap[y * MW + x] === 0;
+import { terrain, bmap, deck, clamp, tileOf } from './state.js';
+export const passable = (x, y) => x >= 0 && y >= 0 && x < MW && y < MH && (terrain[y * MW + x] === GRASS || deck[y * MW + x] === 1) && bmap[y * MW + x] === 0;
 const gS = new Float32Array(NT),
   from = new Int32Array(NT),
   mk = new Uint32Array(NT),

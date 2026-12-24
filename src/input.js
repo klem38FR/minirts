@@ -5,7 +5,7 @@ import { seeEnt, seenBy } from './sim/core.js';
 import { ownUnits, ownBlds, smart, setRally, doTarget, cancelMode, moveGhost, confirmPlace, placeOk, treeAt } from './sim/commands.js';
 import { cam, project, ray, groundAt, zoomAt, panCam, clampCam } from './render/camera.js';
 import { BH } from './render/renderer.js';
-import { groundH } from './render/terrain.js';
+import { groundH, standH } from './render/terrain.js';
 import { $, setSel, refreshUI, hideTip, msg, captureKey, capturing, closeKeys, hooks, coarse } from './ui.js';
 import { initAudio } from './audio.js';
 import { normKey, baseKey, globalAction, keyOf, held as mod } from './keys.js';
@@ -21,9 +21,9 @@ function pick(sx, sy) {
   const tol = G.lastTouch ? 16 : 5;
   for (const e of G.ents) {
     if (e.dead || e.isB || e.inside || (foe(e) && !seeEnt(e))) continue;
-    const x = e.x / 16, z = e.y / 16, h = e.kind === 'knight' ? 1.4 : 0.9, p = project(x, groundH(x, z) + h, z);
+    const x = e.x / 16, z = e.y / 16, air = e.kind === 'airship', h = air ? 2.4 : e.kind === 'knight' ? 1.4 : 0.9, p = project(x, standH(e, x, z) + h, z);
     if (!p) continue;
-    const s = cam.focal / p[2], rx = (e.r / 16) * s * 0.9, ry = h * s;
+    const s = cam.focal / p[2], rx = (air ? 1.7 : e.r / 16) * s * 0.9, ry = h * s;
     const d = Math.hypot(Math.max(0, Math.abs(p[0] - sx) - rx), Math.max(0, Math.abs(p[1] - sy) - ry));
     const k = d + p[2] * 0.01;
     if (d < tol && k < bd) (bd = k), (best = e);
@@ -33,7 +33,7 @@ function pick(sx, sy) {
   bd = 1e9;
   for (const e of [...G.ents, ...G.plans]) {
     if (e.dead || !e.isB || (e.plan && !own(e)) || (foe(e) && !seenBy(e)) || (e.kind === 'mine' && !expl[tIdx(e.tx, e.ty)])) continue;
-    const g = groundH(e.x / 16, e.y / 16), m = 0.25;
+    const g = standH(e, e.x / 16, e.y / 16), m = e.w > 1 ? 0.25 : 0;
     const lo = [e.tx * 2 + m, g, e.ty * 2 + m], hi = [(e.tx + e.w) * 2 - m, g + Math.min(BH[e.kind] * 0.72, 6) * (e.done ? 1 : e.plan ? 0.5 : 0.4 + 0.6 * e.prog), (e.ty + e.h) * 2 - m];
     let a = 0, b = 1e9;
     for (let i = 0; i < 3; i++) {
@@ -57,7 +57,7 @@ function aim(sx, sy) {
     }
   return r;
 }
-const onScreen = (e) => { const x = e.x / 16, z = e.y / 16, p = project(x, groundH(x, z) + 0.8, z); return p && p[0] >= 0 && p[0] <= cam.W && p[1] >= 0 && p[1] <= cam.H; };
+const onScreen = (e) => { const x = e.x / 16, z = e.y / 16, p = project(x, standH(e, x, z) + 0.8, z); return p && p[0] >= 0 && p[0] <= cam.W && p[1] >= 0 && p[1] <= cam.H; };
 function selectSame(e) {
   const a = G.ents.filter((o) => !o.dead && !o.inside && o.team === e.team && o.kind === e.kind && (own(o) || seeEnt(o)) && onScreen(o));
   setSel(a.length ? a : [e]);
@@ -67,13 +67,13 @@ function boxSelect(b, add) {
   const us = [], bl = [];
   for (const e of G.ents) {
     if (e.dead || !own(e) || e.inside) continue;
-    const x = e.x / 16, z = e.y / 16, p = project(x, groundH(x, z) + (e.isB ? 1 : 0.8), z);
+    const x = e.x / 16, z = e.y / 16, p = project(x, standH(e, x, z) + (e.isB ? 1 : 0.8), z);
     if (!p || p[0] < x0 - 4 || p[0] > x1 + 4 || p[1] < y0 - 4 || p[1] > y1 + 4 || (cam.ground > 0.6 && p[2] > 45)) continue;
     (e.isB ? bl : us).push(e);
   }
   if (us.length) {
     // Cadre mixte : les combattants d'abord, sans emmener les paysans au front.
-    const mil = us.filter((u) => u.kind !== 'worker');
+    const mil = us.filter((u) => u.kind !== 'worker' && u.kind !== 'airship');
     setSel(add ? [...new Set([...ownUnits(), ...us])] : mil.length ? mil : us);
   } else if (!add) setSel(bl.slice(0, 1));
 }
@@ -98,7 +98,7 @@ function tap(sx, sy) {
   lastTap = { t: now, id: e ? e.id : 0 };
   if (e && own(e)) {
     const ws = own.length && own.some((u) => u.kind === 'worker');
-    if (e.isB && !G.sel.includes(e) && ((ws && !e.done) || (e.done && DEF[e.kind].drop && own.some((u) => u.carry) && own.every((u) => u.kind === 'worker')))) return smart(own, w.x, w.y, false, e);
+    if (e.isB && !G.sel.includes(e) && ((ws && (!e.done || (e.hp < e.maxhp && !own.some((u) => u.carry)))) || (e.done && DEF[e.kind].drop && own.some((u) => u.carry) && own.every((u) => u.kind === 'worker')))) return smart(own, w.x, w.y, false, e);
     return dbl ? selectSame(e) : setSel([e]);
   }
   if (own.length) return smart(own, w.x, w.y, false, e);
@@ -149,6 +149,8 @@ cv.addEventListener('pointermove', (e) => {
   if (!gest) return;
   if (gest.mode === 'pinch') return updPinch();
   if (gest.id !== p.id) return;
+  // Un pont se trace d'un geste : chaque case d'eau survolée, bouton enfoncé, reçoit sa travée.
+  if (gest.mode === 'press' && ghost && G.mode.kind === 'bridge' && p.type === 'mouse') { const w = groundAt(p.x, p.y); moveGhost(w.x * 16, w.z * 16); if (G.mode.ok) { gest.traced = true; confirmPlace(true); } return; }
   if (gest.mode === 'press' && Math.hypot(p.x - p.sx, p.y - p.sy) > (p.type === 'mouse' ? 6 : 10)) {
     if (p.type !== 'mouse') { clearTimeout(gest.lp); gest.mode = 'pan'; } else if (!G.mode) { gest.mode = 'box'; G.box = { x0: p.sx, y0: p.sy, x1: p.x, y1: p.y }; }
   }
@@ -168,6 +170,7 @@ function endPtr(e, cancel) {
   gest = null;
   if (G) G.box = null;
   if (!cancel && live()) {
+    if (g.traced) return;
     if (g.mode === 'press') p.type === 'mouse' ? leftClick(p.x, p.y, g.shift, g.ctrl) : tap(p.x, p.y);
     else if (g.mode === 'box' && box) boxSelect(box, g.shift);
     else if (g.mode === 'ghost') { if (Math.hypot(p.x - p.sx, p.y - p.sy) < 10) tap(p.x, p.y); else refreshUI(true); }
@@ -221,7 +224,7 @@ hooks.place = () => { const m = G.mouse && G.mouse.in && !G.lastTouch ? G.mouse 
 const held = new Set();
 function cycle(list, key) { if (!list.length) return null; G[key] = ((G[key] ?? -1) + 1) % list.length; return list[G[key]]; }
 export function selectIdle() { const w = cycle(G.ents.filter((e) => !e.dead && own(e) && e.kind === 'worker' && e.order.t === 'idle'), 'idleI'); if (!w) return msg('Aucun paysan inactif.'); setSel([w]); go(w.x, w.y); }
-export function selectArmy() { const a = G.ents.filter((e) => !e.dead && own(e) && !e.isB && e.kind !== 'worker'); if (!a.length) return msg('Aucune unité militaire.'); setSel(a); }
+export function selectArmy() { const a = G.ents.filter((e) => !e.dead && own(e) && !e.isB && e.kind !== 'worker' && e.kind !== 'airship'); if (!a.length) return msg('Aucune unité militaire.'); setSel(a); }
 /** Bascule entre la vue d'ensemble et la hauteur de tête, derrière l'unité choisie s'il y en a une. */
 export function toggleEye() {
   if (cam.zoom > 0.92) { const b = eyeBack || { zoom: 0.35, yaw: G.homeYaw }; cam.follow = null; cam.zoom = b.zoom; cam.yaw = b.yaw; cam.look = 0; return; }

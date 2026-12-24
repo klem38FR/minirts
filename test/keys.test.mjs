@@ -10,7 +10,7 @@ test('ZQSD déplace la vue, les flèches aussi', () => {
 });
 test('les bâtiments utilisent les touches à droite de ZQSD', () => {
   applyPreset('azerty');
-  for (const a of ACTIONS.filter((a) => a.group === 'Construire' || a.group === 'Bâtiments')) assert.match(keyOf(a.id), /^[ERTYFGHCVB]$/, a.id);
+  for (const a of ACTIONS.filter((a) => a.group === 'Construire' || a.group === 'Bâtiments')) assert.match(keyOf(a.id), /^[ERTYFGHJCVB]$/, a.id);
 });
 test('chaque bâtiment, unité et amélioration a son raccourci', () => {
   const ids = new Set(ACTIONS.map((a) => a.id)); assert.equal(ids.size, ACTIONS.length);
@@ -19,7 +19,7 @@ test('chaque bâtiment, unité et amélioration a son raccourci', () => {
 test('réaffecter libère l’action en conflit, y compris une touche globale', () => {
   applyPreset('azerty');
   assert.deepEqual(bind('u.move', 'X').map((x) => x.id), ['u.stop']);
-  assert.deepEqual(bind('cam.eye', 'E').map((x) => x.id).sort(), ['b.catapult', 'b.monk', 'b.soldier', 'b.upAtk', 'b.upHp', 'b.upPick', 'b.worker', 'c.hall']);
+  assert.deepEqual(bind('cam.eye', 'E').map((x) => x.id).sort(), ['b.catapult', 'b.militia', 'b.monk', 'b.soldier', 'b.upAtk', 'b.upHp', 'b.upPick', 'b.worker', 'c.hall']);
 });
 test('tous les raccourcis se changent : groupes, validation, annulation, modificateurs', () => {
   applyPreset('azerty');
